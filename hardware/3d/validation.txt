@@ -1,0 +1,201 @@
+PD board / base_front overlap 0.00000 mm³
+PD board / base_rear overlap 0.00000 mm³
+PD board / top_base_front overlap 0.00000 mm³
+PD board / top_base_rear overlap 0.00000 mm³
+PD board / dust_bin overlap 0.00000 mm³
+PD board / filter_frame overlap 0.00000 mm³
+PD board / suction_plenum overlap 0.00000 mm³
+PD board / plenum_cover overlap 0.00000 mm³
+PD board / exhaust_duct overlap 0.00000 mm³
+PD components and wire allowance / base_front overlap 0.00000 mm³
+PD components and wire allowance / base_rear overlap 0.00000 mm³
+PD components and wire allowance / top_base_front overlap 0.00000 mm³
+PD components and wire allowance / top_base_rear overlap 0.00000 mm³
+PD components and wire allowance / dust_bin overlap 0.00000 mm³
+PD components and wire allowance / filter_frame overlap 0.00000 mm³
+PD components and wire allowance / suction_plenum overlap 0.00000 mm³
+PD components and wire allowance / plenum_cover overlap 0.00000 mm³
+PD components and wire allowance / exhaust_duct overlap 0.00000 mm³
+left nominal LED body / base_front overlap 0.00000 mm³
+left nominal LED body / base_rear overlap 0.00000 mm³
+left nominal LED body / top_base_front overlap 0.00000 mm³
+left nominal LED body / top_base_rear overlap 0.00000 mm³
+left LED flange and wiring allowance / base_front overlap 0.00000 mm³
+left LED flange and wiring allowance / base_rear overlap 0.00000 mm³
+left LED flange and wiring allowance / top_base_front overlap 0.00000 mm³
+left LED flange and wiring allowance / top_base_rear overlap 0.00000 mm³
+left LED flange and wiring allowance / dust_bin overlap 0.00000 mm³
+left LED flange and wiring allowance / filter_frame overlap 0.00000 mm³
+left LED flange and wiring allowance / suction_plenum overlap 0.00000 mm³
+left LED flange and wiring allowance / plenum_cover overlap 0.00000 mm³
+left LED flange and wiring allowance / exhaust_duct overlap 0.00000 mm³
+right nominal LED body / base_front overlap 0.00000 mm³
+right nominal LED body / base_rear overlap 0.00000 mm³
+right nominal LED body / top_base_front overlap 0.00000 mm³
+right nominal LED body / top_base_rear overlap 0.00000 mm³
+right LED flange and wiring allowance / base_front overlap 0.00000 mm³
+right LED flange and wiring allowance / base_rear overlap 0.00000 mm³
+right LED flange and wiring allowance / top_base_front overlap 0.00000 mm³
+right LED flange and wiring allowance / top_base_rear overlap 0.00000 mm³
+right LED flange and wiring allowance / dust_bin overlap 0.00000 mm³
+right LED flange and wiring allowance / filter_frame overlap 0.00000 mm³
+right LED flange and wiring allowance / suction_plenum overlap 0.00000 mm³
+right LED flange and wiring allowance / plenum_cover overlap 0.00000 mm³
+right LED flange and wiring allowance / exhaust_duct overlap 0.00000 mm³
+installed hatch / dust_bin overlap 0.00000 mm³
+installed hatch / filter_frame overlap 0.00000 mm³
+installed hatch / suction_plenum overlap 0.00000 mm³
+installed hatch / plenum_cover overlap 0.00000 mm³
+installed hatch / exhaust_duct overlap 0.00000 mm³
+battery / base_front overlap 0.00000 mm³
+battery / base_rear overlap 0.00000 mm³
+battery / top_base_front overlap 0.00000 mm³
+battery / top_base_rear overlap 0.00000 mm³
+battery / dust_bin overlap 0.00000 mm³
+battery / filter_frame overlap 0.00000 mm³
+battery / suction_plenum overlap 0.00000 mm³
+battery / plenum_cover overlap 0.00000 mm³
+battery / exhaust_duct overlap 0.00000 mm³
+battery / blower overlap 0.00000 mm³
+blower / base_front overlap 0.00000 mm³
+blower / base_rear overlap 0.00000 mm³
+blower / top_base_front overlap 0.00000 mm³
+blower / top_base_rear overlap 0.00000 mm³
+blower / dust_bin overlap 0.00000 mm³
+blower / filter_frame overlap 0.00000 mm³
+blower / suction_plenum overlap 0.00000 mm³
+blower / plenum_cover overlap 0.00000 mm³
+blower / exhaust_duct overlap 0.00000 mm³
+Nominal plenum-to-roof clearance: 1.50 mm
+Nominal battery-to-blower clearance: 1.00 mm
+axle pass-through -1 / base_front overlap 0.00000 mm³
+axle pass-through -1 / base_rear overlap 0.00000 mm³
+axle pass-through -1 / top_base_front overlap 0.00000 mm³
+axle pass-through -1 / top_base_rear overlap 0.00000 mm³
+axle pass-through 1 / base_front overlap 0.00000 mm³
+axle pass-through 1 / base_rear overlap 0.00000 mm³
+axle pass-through 1 / top_base_front overlap 0.00000 mm³
+axle pass-through 1 / top_base_rear overlap 0.00000 mm³
+motor keepout -1 / base_front overlap 0.00000 mm³
+motor keepout -1 / base_rear overlap 0.00000 mm³
+motor keepout -1 / top_base_front overlap 0.00000 mm³
+motor keepout -1 / top_base_rear overlap 0.00000 mm³
+motor keepout -1 / dust_bin overlap 0.00000 mm³
+motor keepout -1 / filter_frame overlap 0.00000 mm³
+motor keepout -1 / suction_plenum overlap 0.00000 mm³
+motor keepout -1 / plenum_cover overlap 0.00000 mm³
+motor keepout -1 / exhaust_duct overlap 0.00000 mm³
+motor keepout -1 / wheel overlap 0.00000 mm³
+motor keepout -1 / PCB overlap 0.00000 mm³
+motor keepout -1 / battery overlap 0.00000 mm³
+motor keepout -1 / blower overlap 0.00000 mm³
+wheel keepout -1 / base_front overlap 0.00000 mm³
+wheel keepout -1 / base_rear overlap 0.00000 mm³
+wheel keepout -1 / top_base_front overlap 0.00000 mm³
+wheel keepout -1 / top_base_rear overlap 0.00000 mm³
+wheel keepout -1 / dust_bin overlap 0.00000 mm³
+wheel keepout -1 / filter_frame overlap 0.00000 mm³
+wheel keepout -1 / suction_plenum overlap 0.00000 mm³
+wheel keepout -1 / plenum_cover overlap 0.00000 mm³
+wheel keepout -1 / exhaust_duct overlap 0.00000 mm³
+motor keepout 1 / base_front overlap 0.00000 mm³
+motor keepout 1 / base_rear overlap 0.00000 mm³
+motor keepout 1 / top_base_front overlap 0.00000 mm³
+motor keepout 1 / top_base_rear overlap 0.00000 mm³
+motor keepout 1 / dust_bin overlap 0.00000 mm³
+motor keepout 1 / filter_frame overlap 0.00000 mm³
+motor keepout 1 / suction_plenum overlap 0.00000 mm³
+motor keepout 1 / plenum_cover overlap 0.00000 mm³
+motor keepout 1 / exhaust_duct overlap 0.00000 mm³
+motor keepout 1 / wheel overlap 0.00000 mm³
+motor keepout 1 / PCB overlap 0.00000 mm³
+motor keepout 1 / battery overlap 0.00000 mm³
+motor keepout 1 / blower overlap 0.00000 mm³
+wheel keepout 1 / base_front overlap 0.00000 mm³
+wheel keepout 1 / base_rear overlap 0.00000 mm³
+wheel keepout 1 / top_base_front overlap 0.00000 mm³
+wheel keepout 1 / top_base_rear overlap 0.00000 mm³
+wheel keepout 1 / dust_bin overlap 0.00000 mm³
+wheel keepout 1 / filter_frame overlap 0.00000 mm³
+wheel keepout 1 / suction_plenum overlap 0.00000 mm³
+wheel keepout 1 / plenum_cover overlap 0.00000 mm³
+wheel keepout 1 / exhaust_duct overlap 0.00000 mm³
+PCB / battery overlap 0.00000 mm³
+PCB / blower overlap 0.00000 mm³
+PCB / caster fastener at -12,-78 overlap 0.00000 mm³
+PCB / caster fastener at -12,-66 overlap 0.00000 mm³
+PCB / caster fastener at 12,-78 overlap 0.00000 mm³
+PCB / caster fastener at 12,-66 overlap 0.00000 mm³
+YD provisional stack / battery overlap 0.00000 mm³
+YD provisional stack / blower overlap 0.00000 mm³
+rocker provisional body / PCB overlap 0.00000 mm³
+rocker provisional body / YD overlap 0.00000 mm³
+rocker provisional body / battery overlap 0.00000 mm³
+rocker provisional body / blower overlap 0.00000 mm³
+rocker provisional body / dust_bin overlap 0.00000 mm³
+rocker provisional body / filter_frame overlap 0.00000 mm³
+rocker provisional body / suction_plenum overlap 0.00000 mm³
+rocker provisional body / plenum_cover overlap 0.00000 mm³
+rocker provisional body / exhaust_duct overlap 0.00000 mm³
+PCB / base_front overlap 0.00000 mm³
+PCB / base_rear overlap 0.00000 mm³
+PCB / top_base_front overlap 0.00000 mm³
+PCB / top_base_rear overlap 0.00000 mm³
+PCB / dust_bin overlap 0.00000 mm³
+PCB / filter_frame overlap 0.00000 mm³
+PCB / suction_plenum overlap 0.00000 mm³
+PCB / plenum_cover overlap 0.00000 mm³
+PCB / exhaust_duct overlap 0.00000 mm³
+YD provisional stack / base_front overlap 0.00000 mm³
+YD provisional stack / base_rear overlap 0.00000 mm³
+YD provisional stack / top_base_front overlap 0.00000 mm³
+YD provisional stack / top_base_rear overlap 0.00000 mm³
+YD provisional stack / dust_bin overlap 0.00000 mm³
+YD provisional stack / filter_frame overlap 0.00000 mm³
+YD provisional stack / suction_plenum overlap 0.00000 mm³
+YD provisional stack / plenum_cover overlap 0.00000 mm³
+YD provisional stack / exhaust_duct overlap 0.00000 mm³
+front base / top_base_front overlap 0.00000 mm³
+front base / top_base_rear overlap 0.00000 mm³
+front base / dust_bin overlap 0.00000 mm³
+front base / filter_frame overlap 0.00000 mm³
+front base / suction_plenum overlap 0.00000 mm³
+front base / plenum_cover overlap 0.00000 mm³
+front base / exhaust_duct overlap 0.00000 mm³
+rear base / top_base_front overlap 0.00000 mm³
+rear base / top_base_rear overlap 0.00000 mm³
+rear base / dust_bin overlap 0.00000 mm³
+rear base / filter_frame overlap 0.00000 mm³
+rear base / suction_plenum overlap 0.00000 mm³
+rear base / plenum_cover overlap 0.00000 mm³
+rear base / exhaust_duct overlap 0.00000 mm³
+top_base_front / dust_bin overlap 0.00000 mm³
+top_base_front / filter_frame overlap 0.00000 mm³
+top_base_front / suction_plenum overlap 0.00000 mm³
+top_base_front / plenum_cover overlap 0.00000 mm³
+top_base_front / exhaust_duct overlap 0.00000 mm³
+top_base_front / dust_hatch overlap 0.00000 mm³
+top_base_rear / dust_bin overlap 0.00000 mm³
+top_base_rear / filter_frame overlap 0.00000 mm³
+top_base_rear / suction_plenum overlap 0.00000 mm³
+top_base_rear / plenum_cover overlap 0.00000 mm³
+top_base_rear / exhaust_duct overlap 0.00000 mm³
+top_base_rear / dust_hatch overlap 0.00000 mm³
+bin extraction / base_front overlap 0.00000 mm³
+bin extraction / base_rear overlap 0.00000 mm³
+bin extraction / top_base_front overlap 0.00000 mm³
+bin extraction / top_base_rear overlap 0.00000 mm³
+bin extraction / suction_plenum overlap 0.00000 mm³
+bin extraction / plenum_cover overlap 0.00000 mm³
+bin extraction / exhaust_duct overlap 0.00000 mm³
+base_front print bounds 186.500 x 107.000 x 40.000 mm
+base_rear print bounds 200.000 x 113.500 x 40.000 mm
+top_base_front print bounds 200.000 x 107.000 x 37.000 mm
+top_base_rear print bounds 200.000 x 113.500 x 37.000 mm
+dust_hatch print bounds 67.200 x 45.200 x 8.000 mm
+dust_bin print bounds 60.000 x 38.000 x 63.500 mm
+filter_frame print bounds 54.000 x 15.000 x 2.400 mm
+suction_plenum print bounds 58.000 x 73.400 x 9.600 mm
+plenum_cover print bounds 58.000 x 73.400 x 2.400 mm
+exhaust_duct print bounds 23.200 x 17.600 x 78.150 mm
+PCB mount centers in assembled XY: [(-35.0, -44.900000000000006), (-9.5, -104.65), (23.5, -65.15)]

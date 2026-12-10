@@ -1,0 +1,1 @@
+20 x 31 mm board, 1.6 mm nominal PCB, centered connector. 13 x 7.5 mm inlet above rocker. Dry-fit the plug and board. The 12 V PD decoy supplies a separate battery charger.

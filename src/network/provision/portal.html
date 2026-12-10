@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dcleaner | Wi-Fi setup</title>
+
+  <style>
+    :root {
+      color-scheme: light dark;
+      --primary: #1976d2;
+      --surface: #ffffff;
+      --bg: #f5f7fa;
+      --ink: #172234;
+      --muted: #526070;
+      --line: #a7b1be;
+      --error: #b3261e;
+      --soft: #e3f2fd;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --primary: #90caf9;
+        --surface: #1c2531;
+        --bg: #121820;
+        --ink: #f0f4f8;
+        --muted: #b5c2d0;
+        --line: #8290a2;
+        --error: #ffb4ab;
+        --soft: #24394e;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 Roboto, Arial, sans-serif;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      font-weight: 700;
+    }
+
+    .logo {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      background: var(--primary);
+      color: var(--surface);
+      border-radius: 10px;
+    }
+
+    main {
+      max-width: 480px;
+      margin: 32px auto;
+      padding: 0 16px;
+    }
+
+    .card {
+      padding: 24px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: 0 2px 8px #0001;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      line-height: 1.25;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+
+    p {
+      margin: 0 0 20px;
+      color: var(--muted);
+    }
+
+    .step {
+      margin-bottom: 10px;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .scan-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .networks {
+      list-style: none;
+      padding: 0;
+      margin: 8px 0 0;
+      max-height: 280px;
+      overflow-y: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    .networks:empty {
+      display: none;
+    }
+
+    .networks li + li {
+      border-top: 1px solid var(--line);
+    }
+
+    .network {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0;
+      padding: 12px;
+      border-radius: 0;
+      background: transparent;
+      color: var(--ink);
+      text-align: left;
+    }
+
+    .network[aria-pressed="true"] {
+      background: var(--soft);
+    }
+
+    .network:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .network-name {
+      display: block;
+      overflow-wrap: anywhere;
+      font-weight: 600;
+    }
+
+    .network-detail {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .signal {
+      flex-shrink: 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    label {
+      display: block;
+      margin-top: 18px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    input:not([type="checkbox"]) {
+      display: block;
+      width: 100%;
+      min-height: 56px;
+      margin-top: 6px;
+      padding: 15px 12px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    input:focus,
+    button:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .help {
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      font-weight: 400;
+    }
+
+    .toggle input {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--primary);
+    }
+
+    button {
+      width: 100%;
+      min-height: 48px;
+      margin-top: 16px;
+      padding: 14px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--primary);
+      color: var(--surface);
+      font: 600 15px Roboto, Arial, sans-serif;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    button.secondary {
+      margin-top: 8px;
+      border: 1px solid var(--primary);
+      background: transparent;
+      color: var(--primary);
+    }
+
+    button.text-button {
+      width: auto;
+      margin: 0;
+      padding: 8px;
+      background: transparent;
+      color: var(--primary);
+    }
+
+    .note {
+      margin-top: 20px;
+      padding: 13px 14px;
+      border-radius: 7px;
+      background: var(--soft);
+      color: var(--ink);
+      font-size: 14px;
+    }
+
+    #status {
+      min-height: 22px;
+      margin: 12px 0 0;
+      font-size: 14px;
+    }
+
+    .error {
+      color: var(--error);
+    }
+
+    .diagnostics-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 48px;
+      margin-left: auto;
+      color: var(--primary);
+      font-size: 14px;
+      text-decoration: none;
+    }
+
+    .diagnostics-link:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    footer {
+      margin: 22px 0;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <span class="logo" aria-hidden="true">d</span>
+    dcleaner
+    <a class="diagnostics-link" href="/diagnostics">Diagnostics</a>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="step">Device setup</div>
+      <h1>Connect to Wi-Fi</h1>
+      <p>Select a nearby network or enter its name manually.</p>
+
+      <section aria-labelledby="networks-heading">
+        <div class="scan-heading">
+          <h2 id="networks-heading">Available networks</h2>
+          <button id="refresh" class="text-button" type="button">
+            Scan again
+          </button>
+        </div>
+        <div id="scan-status" class="help" role="status" aria-live="polite">
+          Looking for nearby networks…
+        </div>
+        <ul id="networks" class="networks"></ul>
+      </section>
+
+      <form id="setup">
+        <label for="ssid">Network name (SSID)</label>
+        <input
+          id="ssid"
+          name="ssid"
+          autocomplete="off"
+          maxlength="32"
+          required
+          placeholder="Select above or enter manually"
+          aria-describedby="ssid-help"
+        >
+        <div id="ssid-help" class="help">
+          Use a 2.4 GHz WPA2 network. Hidden networks can be entered manually.
+        </div>
+
+        <label for="password">Wi-Fi password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="new-password"
+          minlength="8"
+          maxlength="63"
+          required
+        >
+
+        <label class="toggle">
+          <input id="show" type="checkbox">
+          Show password
+        </label>
+
+        <button id="connect" type="submit">Save and connect</button>
+        <div id="status" role="status" aria-live="polite"></div>
+      </form>
+
+      <button id="cancel" class="secondary" type="button">
+        Use previous network
+      </button>
+
+      <div class="note">
+        After saving, dcleaner will test the network and restart.
+        If it cannot connect, the setup hotspot will return.
+        Your previous network is kept until the new one works.
+      </div>
+    </section>
+
+    <footer>Local device setup · No Internet required</footer>
+  </main>
+
+  <script>
+    "use strict";
+
+    const form = document.getElementById("setup");
+    const ssid = document.getElementById("ssid");
+    const password = document.getElementById("password");
+    const connect = document.getElementById("connect");
+    const cancel = document.getElementById("cancel");
+    const status = document.getElementById("status");
+    const refresh = document.getElementById("refresh");
+    const scanStatus = document.getElementById("scan-status");
+    const networks = document.getElementById("networks");
+
+    let scanning = false;
+    let saving = false;
+
+    function updateControls() {
+      connect.disabled = scanning || saving;
+      cancel.disabled = scanning || saving;
+      refresh.disabled = scanning || saving;
+
+      for (const item of networks.querySelectorAll("button")) {
+        item.disabled = saving || item.dataset.compatible !== "true";
+      }
+    }
+
+    function setStatus(message, error = false) {
+      status.className = error ? "error" : "";
+      status.textContent = message;
+    }
+
+    function updateSelection() {
+      for (const item of networks.querySelectorAll("button")) {
+        item.setAttribute(
+          "aria-pressed",
+          String(item.dataset.ssid === ssid.value)
+        );
+      }
+    }
+
+    function signalLabel(rssi) {
+      if (rssi >= -55) return "Strong";
+      if (rssi >= -70) return "Good";
+      return "Weak";
+    }
+
+    function renderNetworks(items) {
+      networks.replaceChildren();
+
+      for (const network of items) {
+        if (
+          typeof network.ssid !== "string" ||
+          typeof network.rssi !== "number" ||
+          typeof network.security !== "string" ||
+          typeof network.compatible !== "boolean"
+        ) {
+          continue;
+        }
+
+        const row = document.createElement("li");
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "network";
+        item.dataset.ssid = network.ssid;
+        item.dataset.compatible = String(network.compatible);
+        item.disabled = !network.compatible;
+
+        const description = document.createElement("span");
+        const name = document.createElement("span");
+        name.className = "network-name";
+        name.textContent = network.ssid;
+
+        const detail = document.createElement("span");
+        detail.className = "network-detail";
+        detail.textContent = network.compatible
+          ? network.security
+          : network.security + " · Not supported";
+
+        description.append(name, detail);
+
+        const signal = document.createElement("span");
+        signal.className = "signal";
+        signal.textContent = signalLabel(network.rssi) + " · " + network.rssi + " dBm";
+
+        item.append(description, signal);
+        item.addEventListener("click", () => {
+          if (ssid.value !== network.ssid) {
+            password.value = "";
+          }
+          ssid.value = network.ssid;
+          updateSelection();
+          password.focus();
+        });
+
+        row.append(item);
+        networks.append(row);
+      }
+
+      updateSelection();
+      updateControls();
+    }
+
+    async function scanNetworks() {
+      if (scanning || saving) return;
+
+      scanning = true;
+      updateControls();
+      scanStatus.className = "help";
+      scanStatus.textContent = "Scanning nearby 2.4 GHz networks…";
+
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 14000);
+
+      try {
+        const response = await fetch("/api/scan", {
+          cache: "no-store",
+          signal: abort.signal,
+          headers: { "X-Dcleaner-Setup": "1" },
+        });
+
+        if (!response.ok) {
+          throw new Error("Scan failed");
+        }
+
+        const results = await response.json();
+        if (!Array.isArray(results)) {
+          throw new Error("Invalid scan response");
+        }
+
+        renderNetworks(results);
+        scanStatus.textContent = results.length
+          ? results.length + " network(s) found. Choose a supported network."
+          : "No networks found. Scan again or enter the SSID manually.";
+      } catch (error) {
+        networks.replaceChildren();
+        scanStatus.className = "help error";
+        scanStatus.textContent =
+          "Scan unavailable. Try again or enter your network name manually.";
+      } finally {
+        clearTimeout(timeout);
+        scanning = false;
+        updateControls();
+      }
+    }
+
+    async function post(path, body) {
+      return fetch(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "X-Dcleaner-Setup": "1",
+        },
+        body,
+      });
+    }
+
+    refresh.addEventListener("click", scanNetworks);
+    ssid.addEventListener("input", updateSelection);
+
+    document.getElementById("show").addEventListener("change", event => {
+      password.type = event.target.checked ? "text" : "password";
+    });
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (scanning || saving) return;
+
+      if (new TextEncoder().encode(ssid.value).length > 32) {
+        setStatus("Network name must be at most 32 bytes.", true);
+        return;
+      }
+
+      saving = true;
+      updateControls();
+      setStatus("Saving network…");
+
+      try {
+        const body = new URLSearchParams({
+          ssid: ssid.value,
+          password: password.value,
+        });
+
+        const response = await post("/api/wifi", body.toString());
+        if (!response.ok) {
+          if (response.status === 400) {
+            throw new Error("Check the SSID and password.");
+          }
+          throw new Error("Could not save. Please retry.");
+        }
+
+        setStatus(
+          "Saved. Reconnect your phone to your home Wi-Fi. " +
+          "If setup returns, check the password and try again."
+        );
+        password.value = "";
+        connect.textContent = "Connecting…";
+      } catch (error) {
+        setStatus(
+          error.message || "Connection interrupted. Reconnect to setup and retry.",
+          true
+        );
+        saving = false;
+        updateControls();
+      }
+    });
+
+    cancel.addEventListener("click", async () => {
+      if (scanning || saving) return;
+
+      saving = true;
+      updateControls();
+      setStatus("Restoring previous network…");
+
+      try {
+        const response = await post("/api/cancel", "");
+        if (!response.ok) {
+          throw new Error("No previous network available, or connection interrupted.");
+        }
+        setStatus("Restored. Reconnect your phone to your home Wi-Fi.");
+      } catch (error) {
+        setStatus(error.message || "Connection interrupted.", true);
+        saving = false;
+        updateControls();
+      }
+    });
+
+    // Initial scan runs automatically when the local page loads.
+    scanNetworks();
+  </script>
+</body>
+</html>

@@ -1,0 +1,430 @@
+//! Independent MQTT v5 session task. A failed or timed-out operation is
+//! recovered by dropping the entire TLS/TCP/MQTT session and reconnecting.
+
+use core::{ffi::CStr, num::{NonZeroU16, NonZeroU32}};
+use embassy_net::{dns::DnsQueryType, tcp::TcpSocket, Stack};
+use embassy_time::{with_timeout, Duration, Instant, Timer};
+use heapless::{Deque, Vec};
+use crate::ota::{self, Request};
+use dcleaning::ota_protocol::{self as ota_protocol, Ack};
+use core::sync::atomic::Ordering;
+use serde::Serialize;
+use dcleaning::application::command::{Controller, Outcome, Reason};
+use mbedtls_rs::{AuthMode, Certificate, ClientSessionConfig, Session, SessionConfig, Tls, TlsVersion, X509};
+use rust_mqtt::{
+    buffer::AllocBuffer,
+    client::{event::Event as MqttEvent, options::{ConnectOptions, PublicationOptions,
+        RetainHandling, SubscriptionOptions, TopicReference, WillOptions}, Client},
+    config::KeepAlive,
+    types::{MqttBinary, MqttString, ReasonCode, TopicFilter},
+};
+use static_cell::StaticCell;
+use dcleaning::mqtt_fsm::{broker_host, transition, Event, State};
+
+use crate::{
+    config::mqtt as cfg,
+    network::{tls::{SessionRng, Socket}, topics::{topic_name, Topics}},
+    system::supervisor::{Health, MQTT_HEALTH},
+};
+
+static RNG: StaticCell<SessionRng> = StaticCell::new();
+
+#[derive(Debug)]
+enum Error {
+    Dns,
+    Tcp,
+    Tls,
+    MqttConnect,
+    KeepAlive,
+    Protocol,
+    Configuration,
+}
+
+fn advance(state: &mut State, event: Event) {
+    match transition(*state, event) {
+        Some(next) => {
+            esp_println::println!("MQTT: {:?} -> {:?}", *state, next);
+            *state = next;
+        }
+        None => {
+            esp_println::println!("MQTT invalid transition");
+            *state = State::Backoff;
+        }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn run(stack: Stack<'static>) {
+    MQTT_HEALTH.signal(Health::Starting);
+    let (Some(broker), Some(user), Some(password)) = (cfg::BROKER, cfg::USER, cfg::PASSWORD) else {
+        esp_println::println!("MQTT disabled: missing configuration");
+        MQTT_HEALTH.signal(Health::Degraded);
+        return;
+    };
+    let Some(host) = broker_host(broker) else {
+        esp_println::println!("MQTT disabled: invalid broker endpoint");
+        MQTT_HEALTH.signal(Health::Degraded);
+        return;
+    };
+    if cfg::CA_DER.is_empty() || user.is_empty() || password.is_empty() {
+        esp_println::println!("MQTT disabled: missing trust anchor or credentials");
+        MQTT_HEALTH.signal(Health::Degraded);
+        return;
+    }
+
+    let Some(topics) = Topics::new(cfg::TOPIC, user) else {
+        esp_println::println!("MQTT disabled: invalid topic base");
+        MQTT_HEALTH.signal(Health::Degraded);
+        return;
+    };
+    // Controller and replay cache live across reconnects, not across reboots.
+    let mut controller = Controller::new();
+
+    // Wait for the radio before obtaining cryptographic seed material.
+    stack.wait_config_up().await;
+    let rng = RNG.init(SessionRng::new());
+    let tls = match Tls::new(rng) {
+        Ok(tls) => tls,
+        Err(_) => {
+            esp_println::println!("MQTT TLS initialization failed");
+            MQTT_HEALTH.signal(Health::Degraded);
+            return;
+        }
+    };
+
+    let mut state = State::WaitingForWifi;
+    loop {
+        stack.wait_config_up().await;
+        if !stack.is_link_up() {
+            Timer::after_secs(1).await;
+            continue;
+        }
+        // Queue reset behind any old flash request, then discard stale replies.
+        if ota::REQUEST.try_send(Request::Reset).is_ok() {
+            let _ = with_timeout(Duration::from_secs(20), async {
+                loop {
+                    if ota::RESPONSE.receive().await.event == "OTA_RESET" { break; }
+                }
+            }).await;
+        }
+        advance(&mut state, Event::NetworkReady);
+        if let Err(error) = session(stack, &tls, host, user, password, &topics, &mut controller, &mut state).await {
+            esp_println::println!("MQTT session ended: {:?}", error);
+        }
+        crate::navigation::stop();
+        crate::actuators::control::stop();
+        MQTT_HEALTH.signal(Health::Degraded);
+        advance(&mut state, Event::Failed);
+        Timer::after_secs(cfg::RETRY_SECS).await;
+        advance(&mut state, Event::Retry);
+    }
+}
+
+async fn session(
+    stack: Stack<'static>,
+    tls: &Tls<'static>,
+    host: &str,
+    user: &str,
+    password: &str,
+    topics: &Topics,
+    controller: &mut Controller,
+    state: &mut State,
+) -> Result<(), Error> {
+    let timeout = Duration::from_secs(cfg::IO_TIMEOUT_SECS);
+    let addresses = with_timeout(timeout, stack.dns_query(host, DnsQueryType::A))
+        .await.map_err(|_| Error::Dns)?.map_err(|_| Error::Dns)?;
+    let address = *addresses.first().ok_or(Error::Dns)?;
+    let mut rx = [0; cfg::TCP_BUFFER];
+    let mut tx = [0; cfg::TCP_BUFFER];
+    let mut tcp = TcpSocket::new(stack, &mut rx, &mut tx);
+    with_timeout(timeout, tcp.connect((address, cfg::PORT)))
+        .await.map_err(|_| Error::Tcp)?.map_err(|_| Error::Tcp)?;
+
+    let mut name = [0u8; 254];
+    name[..host.len()].copy_from_slice(host.as_bytes());
+    let name = CStr::from_bytes_with_nul(&name[..host.len() + 1])
+        .map_err(|_| Error::Configuration)?;
+    let ca = Certificate::new(X509::DER(cfg::CA_DER)).map_err(|_| Error::Tls)?;
+    let mut config = ClientSessionConfig::new();
+    config.ca_chain = Some(ca);
+    config.server_name = Some(name);
+    config.auth_mode = AuthMode::Required;
+    config.min_version = TlsVersion::Tls1_2;
+    let config = SessionConfig::Client(config);
+    let transport = Session::new(tls.reference(), Socket(tcp), &config)
+        .map_err(|_| Error::Tls)?;
+
+    let username = MqttString::from_str(user).map_err(|_| Error::Configuration)?;
+    let password = MqttBinary::from_slice(password.as_bytes()).map_err(|_| Error::Configuration)?;
+    let keep_alive = NonZeroU16::new(cfg::KEEP_ALIVE_SECS).ok_or(Error::Configuration)?;
+    let limit = NonZeroU32::new(cfg::MAX_PACKET).ok_or(Error::Configuration)?;
+    let will = WillOptions::new(
+        topic_name(&topics.availability).ok_or(Error::Configuration)?,
+        MqttBinary::from_slice(br#"{"online":false}"#).map_err(|_| Error::Configuration)?,
+    ).at_least_once().retain().payload_format_indicator(true);
+    let options = ConnectOptions::new()
+        .will(will)
+        .clean_start()
+        .keep_alive(KeepAlive::Seconds(keep_alive))
+        .maximum_packet_size(limit)
+        .user_name(username)
+        .password(password);
+
+    // A unique client ID from the network interface MAC, with no secret data.
+    let mac = esp_radio::wifi::sta_mac();
+    let mut id = [0u8; 16];
+    id[..4].copy_from_slice(b"esp-");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for (i, byte) in mac.iter().copied().enumerate() {
+        id[4 + 2*i] = HEX[usize::from(byte >> 4)];
+        id[5 + 2*i] = HEX[usize::from(byte & 0x0f)];
+    }
+    let id = core::str::from_utf8(&id).map_err(|_| Error::Configuration)?;
+    let id = MqttString::from_str(id).map_err(|_| Error::Configuration)?;
+
+    let mut buffer = AllocBuffer;
+    let mut client: Client<'_, '_, _, _, 1, 1, 1, 0, 4, 0, 0> = Client::new(&mut buffer);
+    // Session write performs TLS handshake before transmitting MQTT credentials.
+    let _ = with_timeout(timeout, client.connect(transport, &options, Some(id)))
+        .await.map_err(|_| Error::MqttConnect)?.map_err(|_| Error::MqttConnect)?;
+
+    // Suppress retained replay, and preserve the retain bit on live messages.
+    let filter = TopicFilter::new(MqttString::from_str(&topics.cmd)
+        .map_err(|_| Error::Configuration)?).ok_or(Error::Configuration)?;
+    let mut subscription = SubscriptionOptions::new().at_least_once();
+    subscription.retain_handling = RetainHandling::NeverSend;
+    subscription.retain_as_published = true;
+    let sub_id = with_timeout(timeout, client.subscribe(filter, &subscription))
+        .await.map_err(|_| Error::Protocol)?.map_err(|_| Error::Protocol)?;
+    match with_timeout(timeout, client.poll()).await {
+        Ok(Ok(MqttEvent::Suback(ack))) if ack.packet_identifier == sub_id
+            && ack.reason_code == ReasonCode::GrantedQoS1 => {}
+        _ => return Err(Error::Protocol),
+    }
+
+    let ota_filter = TopicFilter::new(MqttString::from_str(&topics.ota_chunk)
+        .map_err(|_| Error::Configuration)?).ok_or(Error::Configuration)?;
+    let ota_sub = with_timeout(timeout, client.subscribe(ota_filter, &subscription))
+        .await.map_err(|_| Error::Protocol)?.map_err(|_| Error::Protocol)?;
+    match with_timeout(timeout, client.poll()).await {
+        Ok(Ok(MqttEvent::Suback(ack))) if ack.packet_identifier == ota_sub
+            && ack.reason_code == ReasonCode::GrantedQoS1 => {}
+        _ => return Err(Error::Protocol),
+    }
+
+    let period = match client.shared_config().keep_alive {
+        KeepAlive::Infinite => Duration::from_secs(15),
+        KeepAlive::Seconds(secs) => Duration::from_millis(u64::from(secs.get()) * 500),
+    };
+    let mut next_ping = Instant::now() + period;
+    let mut ping_deadline = None;
+    let mut next_status = Instant::now();
+    let mut next_telemetry = Instant::now();
+    let mut availability = true;
+    let mut pending = None;
+    let mut ready = false;
+    let mut events = Deque::<Outcome, 8>::new();
+    let mut manual = crate::actuators::manual::Controller::new();
+    let mut manual_events = Deque::<crate::actuators::manual::Reply, 4>::new();
+    let mut ota_reply: Option<Ack> = None;
+    let mut payload = [0u8; 1024];
+
+    loop {
+        let now = Instant::now();
+        if !stack.is_link_up() || !stack.is_config_up() {
+            return Err(Error::Tcp);
+        }
+        if pending.as_ref().is_some_and(|(_, deadline, _, _)| now >= *deadline)
+            || ping_deadline.is_some_and(|deadline| now >= deadline)
+        {
+            return Err(Error::KeepAlive);
+        }
+
+        // At most one outgoing QoS1 packet in flight.
+        if pending.is_none() {
+            let outgoing = if availability {
+                availability = false;
+                Some((&topics.availability, true, true, true, false,
+                    copy_payload(&mut payload, br#"{"online":true}"#)?))
+            } else if ready && ota_reply.is_some() {
+                let reply = ota_reply.take().ok_or(Error::Protocol)?;
+                let reboot = reply.event == "OTA_REBOOTING";
+                esp_println::println!("OTA: {} offset={}", reply.event, reply.next_offset);
+                Some((&topics.ota_ack, true, false, false, reboot, encode(&mut payload, &reply)?))
+            } else if ready && now >= next_status {
+                next_status = now + Duration::from_secs(if crate::navigation::active() { 1 } else { cfg::STATUS_INTERVAL_SECS });
+                Some((&topics.status, true, true, false, false,
+                    encode(&mut payload, &Status { state: if crate::navigation::paused() { "PAUSED" } else if crate::navigation::active() { "CLEANING" } else { controller.state() }, reason: if crate::navigation::paused() { Reason::PickupInterlock } else if crate::navigation::active() { Reason::SupervisedTest } else { controller.reason() }, firmware_version: env!("CARGO_PKG_VERSION"), ota_ready: ota::READY.load(Ordering::Acquire), actuator: crate::actuators::control::snapshot(), navigation: crate::navigation::snapshot(), lift: crate::lift::snapshot() })?))
+            } else if ready {
+                if let Some(event) = manual_events.pop_front() {
+                    Some((&topics.event, true, false, false, false, encode(&mut payload, &event)?))
+                } else if let Some(event) = events.pop_front() {
+                    Some((&topics.event, true, false, false, false, encode(&mut payload, &event)?))
+                } else if now >= next_telemetry {
+                    next_telemetry = now + Duration::from_secs(cfg::TELEMETRY_INTERVAL_SECS);
+                    let sensors = crate::sensors::snapshot();
+                    Some((&topics.telemetry, false, false, false, false,
+                        encode(&mut payload, &Telemetry {
+                            device_id: user, state: if crate::navigation::paused() { "PAUSED" } else if crate::navigation::active() { "CLEANING" } else { controller.state() },
+                            distance_mm: sensors.distance_mm, yaw_deg: sensors.yaw_deg, battery_v: sensors.battery_v,
+                            accel_mps2: sensors.accel_mps2, gyro_dps: sensors.gyro_dps,
+                            temperature_c: sensors.temperature_c, pressure_hpa: sensors.pressure_hpa,
+                        })?))
+                } else { None }
+            } else { None };
+
+            if let Some((topic, qos1, retain, online_message, reboot, length)) = outgoing {
+                let name = topic_name(topic).ok_or(Error::Configuration)?;
+                let mut options = PublicationOptions::new(TopicReference::Name(name))
+                    .payload_format_indicator(true);
+                if qos1 { options = options.at_least_once(); }
+                if retain { options = options.retain(); }
+                let id = with_timeout(timeout, client.publish(&options, (&payload[..length]).into()))
+                    .await.map_err(|_| Error::Protocol)?.map_err(|_| Error::Protocol)?;
+                if qos1 {
+                    pending = Some((id.ok_or(Error::Protocol)?, Instant::now() + timeout, online_message, reboot));
+                }
+                next_ping = Instant::now() + period;
+            }
+        }
+
+        if ping_deadline.is_none() && Instant::now() >= next_ping {
+            with_timeout(timeout, client.ping()).await
+                .map_err(|_| Error::KeepAlive)?.map_err(|_| Error::KeepAlive)?;
+            ping_deadline = Some(Instant::now() + timeout);
+            next_ping = Instant::now() + period;
+        }
+
+        // The header read is cancel-safe; the body read is not. If body I/O
+        // times out, abandon this session instead of resuming a partial packet.
+        let header = match with_timeout(Duration::from_millis(100), client.poll_header()).await {
+            Ok(Ok(header)) => header,
+            Ok(Err(_)) => return Err(Error::Protocol),
+            Err(_) => continue,
+        };
+        match with_timeout(timeout, client.poll_body(header)).await {
+            Ok(Ok(MqttEvent::Pingresp)) => { ping_deadline = None; crate::navigation::heartbeat(); },
+            Ok(Ok(MqttEvent::PublishAcknowledged(ack))) => {
+                if let Some((id, _, online_message, reboot)) = pending {
+                    if id == ack.packet_identifier {
+                        pending = None;
+                        crate::navigation::heartbeat();
+                        if reboot { ota::REBOOT_ACK.signal(()); }
+                        if online_message {
+                            ready = true;
+                            advance(state, Event::Connected);
+                            MQTT_HEALTH.signal(Health::Operational);
+                            esp_println::println!("MQTT v5 connected; command subscription ready");
+                        }
+                    }
+                }
+            }
+            Ok(Ok(MqttEvent::PublishRejected(_))) => return Err(Error::Protocol),
+            Ok(Ok(MqttEvent::Publish(message))) => {
+                crate::navigation::heartbeat();
+                if !message.retain {
+                    if let Some(name) = message.topic.name() {
+                        let topic: &MqttString<'_> = name.as_ref();
+                        if topic.as_str() == topics.cmd.as_str() {
+                            let bytes: &[u8] = message.message.as_ref();
+                            let parsed = serde_json_core::from_slice::<ota_protocol::Command<'_>>(bytes).ok();
+                            if ready && bytes.len() <= 512 && parsed.as_ref().is_some_and(|(cmd, _)|
+                                matches!(cmd.command, "OTA_PREPARE" | "OTA_UPDATE")) {
+                                if ota_reply.is_some() { return Err(Error::Protocol); }
+                                manual.block();
+                                with_timeout(Duration::from_secs(1), async {
+                                    while !crate::actuators::control::outputs_disabled() {
+                                        Timer::after_millis(10).await;
+                                    }
+                                }).await.map_err(|_| Error::Protocol)?;
+                                Timer::after_millis(crate::config::actuators::BETWEEN_RUNS_MS).await;
+                                let mut nonce = [0; 16];
+                                for part in nonce.chunks_exact_mut(4) {
+                                    part.copy_from_slice(&esp_hal::rng::Rng::new().random().to_le_bytes());
+                                }
+                                let data = Vec::from_slice(bytes).map_err(|_| Error::Protocol)?;
+                                ota_reply = Some(ota_exchange(Request::Command {
+                                    base: topics.base.clone(), bytes: data, nonce,
+                                }).await?);
+                            } else {
+                                let manual_reply = if ready && bytes.len() <= 512 && manual_events.len() < 4 {
+                                    manual.handle(bytes)
+                                } else { None };
+                                if let Some(reply) = manual_reply {
+                                    if manual_events.push_back(reply).is_err() {
+                                        manual.stop();
+                                        return Err(Error::Protocol);
+                                    }
+                                } else {
+                                    let outcome = controller.handle(bytes, None);
+                                    if outcome.event == "COMMAND_ACCEPTED" {
+                                        manual.stop();
+                                        // STOP cancels a transfer before its commit point.
+                                        let _ = ota::REQUEST.try_send(Request::Stop);
+                                    }
+                                    if events.push_back(outcome).is_err() {
+                                        esp_println::println!("MQTT event queue full; acknowledgement dropped");
+                                    }
+                                }
+                            }
+                            next_status = Instant::now();
+                        } else if ready && topic.as_str() == topics.ota_chunk.as_str() {
+                            // The host waits at each window boundary. If a rejection
+                            // is queued, discard already-in-flight packets until it is sent.
+                            if ota_reply.is_none() {
+                                let bytes = Vec::from_slice(message.message.as_ref()).map_err(|_| Error::Protocol)?;
+                                let reply = ota_exchange(Request::Chunk(bytes)).await?;
+                                if reply.event != "OTA_CHUNK_BUFFERED" {
+                                    ota_reply = Some(reply);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Ok(_)) => {}
+            _ => return Err(Error::Protocol),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Status {
+    state: &'static str,
+    reason: Reason,
+    firmware_version: &'static str,
+    ota_ready: bool,
+    actuator: crate::actuators::control::Snapshot,
+    navigation: crate::navigation::Snapshot,
+    lift: crate::lift::Snapshot,
+}
+
+#[derive(Serialize)]
+struct Telemetry<'a> {
+    device_id: &'a str,
+    state: &'static str,
+    distance_mm: Option<u32>,
+    yaw_deg: Option<f32>,
+    battery_v: Option<f32>,
+    accel_mps2: Option<[f32; 3]>,
+    gyro_dps: Option<[f32; 3]>,
+    temperature_c: Option<f32>,
+    pressure_hpa: Option<f32>,
+}
+
+fn encode<T: Serialize>(buf: &mut [u8], value: &T) -> Result<usize, Error> {
+    serde_json_core::to_slice(value, buf).map_err(|_| Error::Protocol)
+}
+
+fn copy_payload(buf: &mut [u8], value: &[u8]) -> Result<usize, Error> {
+    buf.get_mut(..value.len()).ok_or(Error::Protocol)?.copy_from_slice(value);
+    Ok(value.len())
+}
+
+async fn ota_exchange(request: Request) -> Result<Ack, Error> {
+    // The flash task owns all flash I/O. Only one request is outstanding.
+    with_timeout(Duration::from_secs(20), ota::REQUEST.send(request)).await
+        .map_err(|_| Error::Protocol)?;
+    with_timeout(Duration::from_secs(20), ota::RESPONSE.receive()).await
+        .map_err(|_| Error::Protocol)
+}

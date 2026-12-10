@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dcleaner | Diagnostics</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --primary: #1976d2;
+      --surface: #ffffff;
+      --bg: #f5f7fa;
+      --ink: #172234;
+      --muted: #526070;
+      --line: #a7b1be;
+      --good: #176b39;
+      --warn: #8b5600;
+      --error: #b3261e;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --primary: #90caf9;
+        --surface: #1c2531;
+        --bg: #121820;
+        --ink: #f0f4f8;
+        --muted: #b5c2d0;
+        --line: #8290a2;
+        --good: #8adea4;
+        --warn: #ffc46b;
+        --error: #ffb4ab;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 Roboto, Arial, sans-serif;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      font-weight: 700;
+    }
+
+    .logo {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      background: var(--primary);
+      color: var(--surface);
+      border-radius: 10px;
+    }
+
+    header a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 48px;
+      margin-left: auto;
+      color: var(--primary);
+      font-size: 14px;
+      text-decoration: none;
+    }
+
+    main {
+      max-width: 680px;
+      margin: 24px auto;
+      padding: 0 16px;
+    }
+
+    .heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .step {
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 6px 0 8px;
+      font-size: 25px;
+      line-height: 1.25;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    button {
+      min-height: 48px;
+      padding: 10px 16px;
+      background: transparent;
+      color: var(--primary);
+      border: 1px solid var(--primary);
+      border-radius: 8px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    button:focus-visible,
+    a:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 3px;
+    }
+
+    .card {
+      padding: 18px;
+      margin: 12px 0;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: 0 2px 8px #0001;
+    }
+
+    .sensor-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+
+    .sensor-grid .card {
+      min-width: 0;
+      margin: 0;
+    }
+
+    .status {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .good {
+      color: var(--good);
+    }
+
+    .warn {
+      color: var(--warn);
+    }
+
+    .error {
+      color: var(--error);
+    }
+
+    dl {
+      margin: 0;
+    }
+
+    dl > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    dl > div:last-child {
+      border: 0;
+    }
+
+    dt {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    dd {
+      margin: 0;
+      text-align: right;
+      overflow-wrap: anywhere;
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .value {
+      margin: 8px 0;
+      font-size: 26px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .detail {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+    }
+
+    summary {
+      cursor: pointer;
+      min-height: 44px;
+      padding: 12px 0;
+      color: var(--primary);
+    }
+
+    footer {
+      margin: 22px 0;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="logo" aria-hidden="true">d</span>
+    dcleaner
+    <a href="/">Wi-Fi setup</a>
+  </header>
+
+  <main>
+    <div class="heading">
+      <div>
+        <div class="step">Device maintenance</div>
+        <h1>Diagnostics</h1>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+
+    <p>Live, read-only measurements. No motors or blower can be enabled from this page.</p>
+    <p id="connection" class="status" role="status" aria-live="polite">
+      Loading diagnostics…
+    </p>
+
+    <section class="card">
+      <h2>Device information</h2>
+      <dl>
+        <div><dt>Firmware version</dt><dd id="firmware">—</dd></div>
+        <div><dt>Mode</dt><dd id="mode">—</dd></div>
+        <div><dt>Uptime</dt><dd id="uptime">—</dd></div>
+        <div><dt>MQTT</dt><dd id="mqtt">—</dd></div>
+        <div><dt>OTA ready</dt><dd id="ota">—</dd></div>
+        <div><dt>OTA fault reported</dt><dd id="ota-fault">—</dd></div>
+      </dl>
+      <p class="detail">MQTT and OTA normally remain unavailable in setup mode.</p>
+    </section>
+
+    <section class="card">
+      <h2>Wi-Fi provisioning</h2>
+      <dl>
+        <div><dt>Previous network available</dt><dd id="previous">—</dd></div>
+        <div><dt>Saved record generation</dt><dd id="generation">—</dd></div>
+        <div><dt>Last scan</dt><dd id="scan">—</dd></div>
+        <div><dt>Network count</dt><dd id="networks">—</dd></div>
+        <div><dt>Scan age</dt><dd id="scan-age">—</dd></div>
+      </dl>
+      <p class="detail">This page does not reveal SSIDs, passwords or broker credentials, and never triggers scans.</p>
+    </section>
+
+    <section class="card">
+      <h2>Actuator status</h2>
+      <dl>
+        <div><dt>Motor driver</dt><dd id="motor">—</dd></div>
+        <div><dt>Blower</dt><dd id="blower">—</dd></div>
+        <div><dt>Outputs reported disabled</dt><dd id="disabled">—</dd></div>
+        <div><dt>Fault reported</dt><dd id="actuator-fault">—</dd></div>
+        <div><dt>Bench mode configured</dt><dd id="bench">—</dd></div>
+        <div><dt>Navigation enabled</dt><dd id="nav-enabled">—</dd></div>
+        <div><dt>Navigation state</dt><dd id="nav-state">—</dd></div>
+        <div><dt>Navigation reason</dt><dd id="nav-reason">—</dd></div>
+        <div><dt>Paused from</dt><dd id="paused-from">—</dd></div>
+        <div><dt>Lift interlock</dt><dd id="lift-blocked">—</dd></div>
+        <div><dt>Lift reason</dt><dd id="lift-reason">—</dd></div>
+        <div><dt>Wheel contacts grounded</dt><dd id="lift-contacts">—</dd></div>
+        <div><dt>Automatic resume configured</dt><dd id="lift-auto">—</dd></div>
+      </dl>
+      <p class="detail">Output state is commanded state, not measured motion or proof of physical standstill.</p>
+    </section>
+
+    <h2>Sensors</h2>
+    <div class="sensor-grid">
+      <section class="card">
+        <h2>VL53L1X distance</h2>
+        <div id="distance-state" class="status">—</div>
+        <div id="distance" class="value">—</div>
+        <div id="distance-age" class="detail">—</div>
+      </section>
+
+      <section class="card">
+        <h2>MPU6050 motion</h2>
+        <div id="imu-state" class="status">—</div>
+        <dl>
+          <div><dt>Relative yaw</dt><dd id="yaw">—</dd></div>
+          <div><dt>Acceleration X/Y/Z</dt><dd id="accel">—</dd></div>
+          <div><dt>Gyroscope X/Y/Z</dt><dd id="gyro">—</dd></div>
+        </dl>
+        <div id="imu-age" class="detail">—</div>
+      </section>
+
+      <section class="card">
+        <h2>BMP280 environment</h2>
+        <div id="barometer-state" class="status">—</div>
+        <dl>
+          <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
+          <div><dt>Pressure</dt><dd id="pressure">—</dd></div>
+        </dl>
+        <div id="barometer-age" class="detail">—</div>
+      </section>
+
+      <section class="card">
+        <h2>4S battery ADC</h2>
+        <div id="battery-state" class="status">—</div>
+        <div id="battery" class="value">—</div>
+        <div id="battery-age" class="detail">—</div>
+        <p class="detail">Pack voltage only; not a battery percentage or BMS reading.</p>
+      </section>
+    </div>
+
+    <section class="card">
+      <details>
+        <summary>Raw diagnostic snapshot</summary>
+        <pre id="raw">No data yet.</pre>
+      </details>
+    </section>
+
+    <footer>Auto-refresh every 2 seconds while visible · Local device only</footer>
+  </main>
+
+  <script>
+    "use strict";
+
+    const refresh = document.getElementById("refresh");
+    const connection = document.getElementById("connection");
+    const raw = document.getElementById("raw");
+    const INTERVAL_MS = 2000;
+
+    let timer = null;
+    let inFlight = false;
+
+    const labels = {
+      OK: "OK",
+      WAITING: "Waiting for sample",
+      STALE: "Stale reading",
+      FAULT: "Fault",
+      NO_READING: "No valid reading",
+      NOT_SCANNED: "Not scanned",
+      UNAVAILABLE: "Unavailable",
+      FAILED: "Failed",
+      TIMED_OUT: "Timed out",
+      STARTING: "Starting",
+      OUTPUT_DISABLED: "Output disabled",
+      OUTPUT_COMMANDED_ACTIVE: "Output commanded active",
+      PROVISIONING: "Provisioning",
+      NOT_RUNNING_IN_SETUP: "Not running in setup",
+    };
+
+    function display(id, value) {
+      document.getElementById(id).textContent =
+        value === null || value === undefined ? "—" : String(value);
+    }
+
+    function number(value, decimals, unit) {
+      return typeof value === "number" && Number.isFinite(value)
+        ? value.toFixed(decimals) + " " + unit
+        : "—";
+    }
+
+    function yesNo(value) {
+      return value === true ? "Yes" : value === false ? "No" : "—";
+    }
+
+    function label(value) {
+      return typeof value === "string" ? (labels[value] || value) : "—";
+    }
+
+    function vector(value, unit) {
+      return Array.isArray(value) &&
+        value.length === 3 &&
+        value.every(item => typeof item === "number" && Number.isFinite(item))
+        ? value.map(item => item.toFixed(2)).join(" / ") + " " + unit
+        : "—";
+    }
+
+    function age(value) {
+      return number(value, 0, "ms");
+    }
+
+    function sensorState(id, sample) {
+      const element = document.getElementById(id + "-state");
+      const state = sample?.state;
+      element.textContent = label(state);
+      element.className = "status " + (state === "OK" ? "good"
+        : state === "FAULT" ? "error" : "warn");
+
+      display(id + "-age", "Last publication: " + age(sample?.age_ms));
+    }
+
+    function render(data) {
+      display("firmware", data.firmware_version);
+      display("mode", label(data.mode));
+      display("uptime", number(
+        typeof data.uptime_ms === "number" ? data.uptime_ms / 1000 : null,
+        1, "s"
+      ));
+      display("mqtt", label(data.mqtt_state));
+      display("ota", yesNo(data.ota_ready));
+      display("ota-fault", yesNo(data.ota_fault));
+      display("previous", yesNo(data.previous_network_available));
+      display("generation", data.saved_record_generation);
+      display("scan", label(data.scan?.state));
+      display("networks", data.scan?.network_count);
+      display("scan-age", age(data.scan?.age_ms));
+      display("motor", label(data.actuators?.motor));
+      display("blower", label(data.actuators?.blower));
+      display("disabled", yesNo(data.outputs_disabled));
+      display("actuator-fault", yesNo(data.actuator_fault));
+      display("bench", yesNo(data.actuators?.bench_enabled));
+      display("nav-enabled", yesNo(data.navigation?.enabled));
+      display("nav-state", label(data.navigation?.state));
+      display("nav-reason", label(data.navigation?.reason));
+      display("paused-from", label(data.navigation?.paused_from));
+      display("lift-blocked", yesNo(data.lift?.blocked));
+      display("lift-reason", label(data.lift?.reason));
+      display("lift-contacts", yesNo(data.lift?.contacts_grounded));
+      display("lift-auto", yesNo(data.lift?.auto_resume));
+
+      for (const id of ["distance", "imu", "barometer", "battery"]) {
+        sensorState(id, data.sensors?.[id]);
+      }
+
+      const readings = data.sensors?.readings || {};
+      display("distance", number(readings.distance_mm, 0, "mm"));
+      display("yaw", number(readings.yaw_deg, 1, "°"));
+      display("accel", vector(readings.accel_mps2, "m/s²"));
+      display("gyro", vector(readings.gyro_dps, "°/s"));
+      display("temperature", number(readings.temperature_c, 1, "°C"));
+      display("pressure", number(readings.pressure_hpa, 1, "hPa"));
+      display("battery", number(readings.battery_v, 2, "V"));
+
+      raw.textContent = JSON.stringify(data, null, 2);
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      if (!document.hidden) {
+        timer = setTimeout(load, INTERVAL_MS);
+      }
+    }
+
+    async function load() {
+      clearTimeout(timer);
+      if (inFlight || document.hidden) return;
+
+      inFlight = true;
+      refresh.disabled = true;
+
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), 6000);
+
+      try {
+        const response = await fetch("/api/diagnostics", {
+          cache: "no-store",
+          signal: controller.signal,
+          headers: { "X-Dcleaner-Setup": "1" },
+        });
+
+        if (!response.ok) throw new Error("Request failed");
+
+        const data = await response.json();
+        if (data?.schema_version !== 1) throw new Error("Unsupported schema");
+
+        if (document.hidden) return;
+        render(data);
+        connection.className = "status good";
+        connection.textContent = "Live · Updated " + new Date().toLocaleTimeString();
+      } catch (error) {
+        if (document.hidden) return;
+        connection.className = "status error";
+        connection.textContent =
+          "Connection lost. Displayed data, if any, is stale.";
+      } finally {
+        clearTimeout(deadline);
+        inFlight = false;
+        refresh.disabled = false;
+        schedule();
+      }
+    }
+
+    refresh.addEventListener("click", load);
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(timer);
+      if (!document.hidden) load();
+      else {
+        connection.className = "status warn";
+        connection.textContent = "Refresh paused while page is hidden.";
+      }
+    });
+
+    load();
+  </script>
+</body>
+</html>
