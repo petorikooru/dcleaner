@@ -230,6 +230,12 @@
       color: var(--primary);
     }
 
+    .bench-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+    }
+
     footer {
       margin: 22px 0;
       color: var(--muted);
@@ -254,7 +260,7 @@
       <button id="refresh" type="button">Refresh</button>
     </div>
 
-    <p>Live, read-only measurements. No motors or blower can be enabled from this page.</p>
+    <p>Live measurements and a bounded actuator bench test. Motors and blower only run when you press a test button below.</p>
     <p id="connection" class="status" role="status" aria-live="polite">
       Loading diagnostics…
     </p>
@@ -304,6 +310,35 @@
       <p class="detail">Output state is commanded state, not measured motion or proof of physical standstill.</p>
     </section>
 
+    <section class="card">
+      <h2>Actuator bench test</h2>
+      <p class="detail">Each button runs one short pulse, then stops by itself. Pulses are capped at 5 s by
+        firmware; start with low duty and raise it until the wheels turn. This test ignores the lift interlock, so lift the robot onto a stand with
+        wheels free and keep the blower inlet clear before enabling.</p>
+      <label><input id="bench-arm" type="checkbox"> Robot is on a stand, wheels and blower are clear</label>
+      <div style="margin:12px 0">
+        <label>Duty <output id="duty-out">50</output>%
+          <input id="duty" type="range" min="10" max="100" step="10" value="50"></label><br>
+        <label>Pulse <output id="ms-out">600</output> ms
+          <input id="ms" type="range" min="200" max="5000" step="200" value="600"></label>
+      </div>
+      <div class="bench-grid">
+        <button type="button" data-l="1" data-r="0" data-b="0">Left motor fwd</button>
+        <button type="button" data-l="-1" data-r="0" data-b="0">Left motor rev</button>
+        <button type="button" data-l="0" data-r="1" data-b="0">Right motor fwd</button>
+        <button type="button" data-l="0" data-r="-1" data-b="0">Right motor rev</button>
+        <button type="button" data-l="1" data-r="1" data-b="0">Both fwd</button>
+        <button type="button" data-l="-1" data-r="-1" data-b="0">Both rev</button>
+        <button type="button" data-l="-1" data-r="1" data-b="0">Spin left</button>
+        <button type="button" data-l="1" data-r="-1" data-b="0">Spin right</button>
+        <button type="button" data-l="0" data-r="0" data-b="1">Blower</button>
+        <button type="button" data-l="1" data-r="1" data-b="1">Both fwd + blower</button>
+      </div>
+      <p id="bench-result" class="status" role="status" aria-live="polite">Idle.</p>
+      <p class="detail">Check the Actuator status card afterwards: a latched DRV8833 fault needs a reset.
+        The status LED has no separate test; it follows device state.</p>
+    </section>
+
     <h2>Sensors</h2>
     <div class="sensor-grid">
       <section class="card">
@@ -311,6 +346,7 @@
         <div id="distance-state" class="status">—</div>
         <div id="distance" class="value">—</div>
         <div id="distance-age" class="detail">—</div>
+        <div id="distance-error" class="detail error"></div>
       </section>
 
       <section class="card">
@@ -322,6 +358,8 @@
           <div><dt>Gyroscope X/Y/Z</dt><dd id="gyro">—</dd></div>
         </dl>
         <div id="imu-age" class="detail">—</div>
+        <div id="imu-error" class="detail error"></div>
+        <div id="i2c-found" class="detail">I²C devices: —</div>
       </section>
 
       <section class="card">
@@ -332,6 +370,7 @@
           <div><dt>Pressure</dt><dd id="pressure">—</dd></div>
         </dl>
         <div id="barometer-age" class="detail">—</div>
+        <div id="barometer-error" class="detail error"></div>
       </section>
 
       <section class="card">
@@ -339,6 +378,7 @@
         <div id="battery-state" class="status">—</div>
         <div id="battery" class="value">—</div>
         <div id="battery-age" class="detail">—</div>
+        <div id="battery-error" class="detail error"></div>
         <p class="detail">Pack voltage only; not a battery percentage or BMS reading.</p>
       </section>
     </div>
@@ -420,6 +460,8 @@
         : state === "FAULT" ? "error" : "warn");
 
       display(id + "-age", "Last publication: " + age(sample?.age_ms));
+      document.getElementById(id + "-error").textContent =
+        sample?.error ? "Reason: " + sample.error : "";
     }
 
     function render(data) {
@@ -454,6 +496,11 @@
       for (const id of ["distance", "imu", "barometer", "battery"]) {
         sensorState(id, data.sensors?.[id]);
       }
+
+      const found = data.sensors?.i2c_found;
+      display("i2c-found", "I²C devices: " + (Array.isArray(found)
+        ? (found.length ? found.map(a => "0x" + a.toString(16).padStart(2, "0")).join(" ") : "none responded")
+        : "—") + " (updated on MPU6050 init failure)");
 
       const readings = data.sensors?.readings || {};
       display("distance", number(readings.distance_mm, 0, "mm"));
@@ -512,6 +559,58 @@
         schedule();
       }
     }
+
+    const armBox = document.getElementById("bench-arm");
+    const benchResult = document.getElementById("bench-result");
+    const duty = document.getElementById("duty");
+    const pulse = document.getElementById("ms");
+    const benchButtons = [...document.querySelectorAll(".bench-grid button")];
+    let benchBusy = false;
+
+    function syncBench() {
+      for (const b of benchButtons) b.disabled = !armBox.checked || benchBusy;
+      display("duty-out", duty.value);
+      display("ms-out", pulse.value);
+    }
+    armBox.addEventListener("change", syncBench);
+    duty.addEventListener("input", syncBench);
+    pulse.addEventListener("input", syncBench);
+
+    for (const button of benchButtons) {
+      button.addEventListener("click", async () => {
+        if (!armBox.checked || benchBusy) return;
+        benchBusy = true;
+        syncBench();
+        const d = Number(duty.value);
+        const body = new URLSearchParams({
+          left: String(Number(button.dataset.l) * d),
+          right: String(Number(button.dataset.r) * d),
+          blower: button.dataset.b,
+          ms: pulse.value,
+        });
+        benchResult.className = "status warn";
+        benchResult.textContent = "Running: " + button.textContent + "…";
+        try {
+          const response = await fetch("/api/bench", {
+            method: "POST",
+            headers: { "X-Dcleaner-Setup": "1" },
+            body,
+          });
+          const text = await response.text();
+          benchResult.className = "status " + (response.ok ? "good" : "error");
+          benchResult.textContent = response.ok
+            ? "Pulse sent: " + button.textContent + ". Check the robot."
+            : text;
+        } catch (error) {
+          benchResult.className = "status error";
+          benchResult.textContent = "Request failed. Output stops on its own.";
+        }
+        // Firmware enforces a 500 ms cooldown between runs.
+        setTimeout(() => { benchBusy = false; syncBench(); }, Number(pulse.value) + 700);
+        load();
+      });
+    }
+    syncBench();
 
     refresh.addEventListener("click", load);
     document.addEventListener("visibilitychange", () => {

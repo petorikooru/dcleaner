@@ -66,12 +66,12 @@ macro_rules! board_pins {
 // YD ESP32-S3: select exposed, unused pins. Battery must be ADC1 GPIO1–10.
 // Do not use strapping, USB, reserved flash/PSRAM pins or the same GPIO twice.
 board_pins!(
-    sda: GPIO8,
-    scl: GPIO9,
+    sda: GPIO14,
+    scl: GPIO13,
     battery: GPIO4,
     led: GPIO48,
-    ain1: GPIO10, ain2: GPIO11,
-    bin1: GPIO12, bin2: GPIO13,
-    sleep: GPIO14, fault: GPIO15, blower: GPIO16,
-    wheel_left: GPIO17, wheel_right: GPIO18
+    ain1: GPIO38, ain2: GPIO45,
+    bin1: GPIO47, bin2: GPIO21,
+    sleep: GPIO39, fault: GPIO40, blower: GPIO5,
+    wheel_left: GPIO6, wheel_right: GPIO7
 );

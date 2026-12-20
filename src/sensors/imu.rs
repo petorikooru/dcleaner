@@ -4,15 +4,29 @@ use embassy_time::{Duration, Instant, Timer};
 use embedded_hal_async::i2c::I2c;
 use dcleaning::sensor_math::{imu_from_registers, stationary, ImuSample};
 use crate::config::sensors as cfg;
-use super::{bus::Device, State, IMU};
+use super::{bus::Device, fail, scan_bus, Sensor, State, IMU};
 
 #[derive(Debug)]
 enum Error { Bus, Identity, Moving }
 
+/// WHO_AM_I values accepted at register 0x75: MPU6050 (0x68), MPU6500 (0x70),
+/// MPU9250 (0x71) and clones (0x38, 0x34, 0x3A). All share the register map
+/// and the ±250 dps / ±2 g scaling used here.
+const WHO_AM_I_OK: [u8; 6] = [0x68, 0x70, 0x71, 0x38, 0x34, 0x3A];
+
 async fn initialize(bus: &mut Device) -> Result<u8, Error> {
+    use core::fmt::Write;
     let mut id = [0];
+    let mut seen = heapless::String::<80>::new();
     for addr in cfg::MPU6050_ADDRESSES {
-        if bus.write_read(addr, &[0x75], &mut id).await.is_ok() && id[0] == 0x68 {
+        let probe = bus.write_read(addr, &[0x75], &mut id).await;
+        match probe {
+            Ok(()) if !WHO_AM_I_OK.contains(&id[0]) =>
+                { let _ = write!(seen, "{:#04x}:WHO_AM_I={:#04x} ", addr, id[0]); }
+            Err(_) => { let _ = write!(seen, "{:#04x}:no ack ", addr); }
+            Ok(()) => {}
+        }
+        if probe.is_ok() && WHO_AM_I_OK.contains(&id[0]) {
             bus.write(addr, &[0x6b, 0x80]).await.map_err(|_| Error::Bus)?;
             Timer::after_millis(100).await;
             bus.write(addr, &[0x6b, 0x01]).await.map_err(|_| Error::Bus)?;
@@ -22,6 +36,7 @@ async fn initialize(bus: &mut Device) -> Result<u8, Error> {
             return Ok(addr);
         }
     }
+    fail(Sensor::Imu, format_args!("not found: {}", seen.trim_end()));
     Err(Error::Identity)
 }
 
@@ -36,7 +51,12 @@ async fn calibrate(bus: &mut Device, addr: u8) -> Result<[f32;3], Error> {
     if cfg::IMU_CAL_SAMPLES == 0 { return Err(Error::Moving); }
     for _ in 0..cfg::IMU_CAL_SAMPLES {
         let sample = read(bus, addr).await?;
-        if !stationary(&sample) { return Err(Error::Moving); }
+        if !stationary(&sample) {
+            let (a, g) = (sample.accel_mps2, sample.gyro_dps);
+            fail(Sensor::Imu, format_args!("calibration: not still/level a={:.1},{:.1},{:.1} g={:.1},{:.1},{:.1}",
+                a[0], a[1], a[2], g[0], g[1], g[2]));
+            return Err(Error::Moving);
+        }
         for (value, rate) in sum.iter_mut().zip(sample.gyro_dps) { *value += rate; }
         Timer::after_millis(cfg::IMU_PERIOD_MS).await;
     }
@@ -46,10 +66,11 @@ async fn calibrate(bus: &mut Device, addr: u8) -> Result<[f32;3], Error> {
 #[embassy_executor::task]
 pub async fn run(mut bus: Device) {
     if cfg::IMU_PERIOD_MS < 20 || cfg::IMU_PERIOD_MS > 1000 || cfg::IMU_CAL_SAMPLES == 0 {
-        esp_println::println!("MPU6050 invalid sampling configuration");
+        fail(Sensor::Imu, format_args!("invalid sampling configuration"));
         return;
     }
     let mut state = State::Initializing;
+    let mut failures = 0u32;
     let mut addr = 0;
     let mut bias = [0.0;3];
     let mut yaw = 0.0;
@@ -72,7 +93,10 @@ pub async fn run(mut bus: Device) {
                     }
                     Err(error) => {
                         IMU.set(None);
-                        esp_println::println!("MPU6050 init: {:?}", error);
+                        if matches!(error, Error::Bus) { fail(Sensor::Imu, format_args!("init: I2C bus error")); }
+                        // Bus scan on the first failure, then every 10th retry.
+                        if failures % 10 == 0 { scan_bus(&mut bus).await; }
+                        failures = failures.saturating_add(1);
                         State::Recovering
                     }
                 }
@@ -100,7 +124,7 @@ pub async fn run(mut bus: Device) {
                     Err(error) => {
                         if started { yaw_valid = false; }
                         IMU.set(None);
-                        esp_println::println!("MPU6050 read: {:?}", error);
+                        fail(Sensor::Imu, format_args!("read: {:?}", error));
                         State::Recovering
                     }
                 }

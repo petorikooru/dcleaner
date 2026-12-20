@@ -17,9 +17,10 @@ pub const BAROMETER_PERIOD_MS: u64 = 1_000;
 pub const BATTERY_PERIOD_MS: u64 = 1_000;
 pub const BATTERY_SAMPLES: u32 = 16;
 /// Upper resistor (pack positive to ADC), lower (ADC to pack negative).
-pub const BATTERY_R_TOP_OHM: u32 = 47_000;
-pub const BATTERY_R_BOTTOM_OHM: u32 = 3_900;
+pub const BATTERY_R_TOP_OHM: u32 = 100_000;
+pub const BATTERY_R_BOTTOM_OHM: u32 = 20_000;
 pub const BATTERY_GAIN: f32 = 1.0;
 pub const BATTERY_OFFSET_V: f32 = 0.0;
-/// Maximum supported measured ADC voltage, conservative 6 dB range.
-pub const BATTERY_ADC_MAX_MV: u16 = 1_400;
+/// Maximum supported measured ADC voltage at 11 dB attenuation. 4S full
+/// (16.8 V) through 100k/20k is 2.8 V, near the top of the usable range.
+pub const BATTERY_ADC_MAX_MV: u16 = 3_000;

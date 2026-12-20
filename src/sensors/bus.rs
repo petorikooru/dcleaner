@@ -35,3 +35,15 @@ impl AsyncI2c for Device {
         }).await.map_err(|_| BusError::Timeout)?
     }
 }
+
+/// Diagnostic bus scan: 1-byte read from each 7-bit address. Returns ACKing addresses.
+pub async fn scan(device: &mut Device) -> heapless::Vec<u8, 16> {
+    let mut found = heapless::Vec::new();
+    for address in 0x08..0x78u8 {
+        let mut byte = [0u8];
+        if AsyncI2c::read(device, address, &mut byte).await.is_ok() && found.push(address).is_err() {
+            break;
+        }
+    }
+    found
+}

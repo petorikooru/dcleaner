@@ -3,7 +3,7 @@ use embassy_time::Timer;
 use embedded_hal_async::i2c::I2c;
 use dcleaning::sensor_math::BmpCalibration;
 use crate::config::sensors as cfg;
-use super::{bus::Device, State, BAROMETER};
+use super::{bus::Device, fail, Sensor, State, BAROMETER};
 
 #[derive(Debug)]
 enum Error { Bus, Identity, Calibration, Conversion }
@@ -46,7 +46,7 @@ pub async fn run(mut bus: Device) {
         state = match state {
             State::Initializing => match initialize(&mut bus).await {
                 Ok(value) => { sensor = Some(value); State::Sampling }
-                Err(error) => { BAROMETER.set(None); esp_println::println!("BMP280 init: {:?}", error); State::Recovering }
+                Err(error) => { BAROMETER.set(None); fail(Sensor::Barometer, format_args!("init: {:?}", error)); State::Recovering }
             },
             State::Sampling => {
                 let result = match &sensor {
@@ -55,7 +55,7 @@ pub async fn run(mut bus: Device) {
                 };
                 match result {
                     Ok(value) => { BAROMETER.set(Some(value)); Timer::after_millis(cfg::BAROMETER_PERIOD_MS).await; State::Sampling }
-                    Err(error) => { BAROMETER.set(None); esp_println::println!("BMP280 read: {:?}", error); State::Recovering }
+                    Err(error) => { BAROMETER.set(None); fail(Sensor::Barometer, format_args!("read: {:?}", error)); State::Recovering }
                 }
             }
             State::Recovering => { sensor = None; Timer::after_millis(cfg::RETRY_MS).await; State::Initializing }

@@ -17,6 +17,50 @@ use dcleaning::sensor_math::ImuSample;
 
 static BUS: StaticCell<bus::Bus> = StaticCell::new();
 
+/// Sensors that can report a last failure reason.
+#[derive(Clone, Copy)]
+pub(crate) enum Sensor { Distance = 0, Imu = 1, Barometer = 2, Battery = 3 }
+impl Sensor {
+    fn name(self) -> &'static str {
+        match self { Self::Distance => "VL53L1X", Self::Imu => "MPU6050",
+            Self::Barometer => "BMP280", Self::Battery => "Battery" }
+    }
+}
+
+type Reason = heapless::String<96>;
+static ERRORS: Mutex<CriticalSectionRawMutex, RefCell<[Reason; 4]>> =
+    Mutex::new(RefCell::new([Reason::new(), Reason::new(), Reason::new(), Reason::new()]));
+static I2C_FOUND: Mutex<CriticalSectionRawMutex, RefCell<heapless::Vec<u8, 16>>> =
+    Mutex::new(RefCell::new(heapless::Vec::new()));
+
+/// Record the last failure reason (shown on /diagnostics) and log it to the
+/// serial console. Identical consecutive reasons are logged once.
+pub(crate) fn fail(sensor: Sensor, args: core::fmt::Arguments<'_>) {
+    use core::fmt::Write;
+    let mut msg = Reason::new();
+    let _ = msg.write_fmt(args);
+    let changed = ERRORS.lock(|cell| {
+        let mut errors = cell.borrow_mut();
+        let slot = &mut errors[sensor as usize];
+        if *slot == msg { false } else { *slot = msg.clone(); true }
+    });
+    if changed { esp_println::println!("{}: {}", sensor.name(), msg); }
+}
+
+fn last_error(sensor: Sensor) -> Option<Reason> {
+    ERRORS.lock(|cell| {
+        let slot = cell.borrow()[sensor as usize].clone();
+        (!slot.is_empty()).then_some(slot)
+    })
+}
+
+/// Probe every 7-bit address once and remember which ones ACK.
+pub(crate) async fn scan_bus(device: &mut bus::Device) {
+    let found = bus::scan(device).await;
+    esp_println::println!("I2C scan found: {:02x?}", found.as_slice());
+    I2C_FOUND.lock(|cell| *cell.borrow_mut() = found);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State { Initializing, Sampling, Recovering }
 
@@ -44,9 +88,9 @@ impl<T: Copy> Latest<T> {
         })
     }
     /// Diagnostics observe metadata only; sensor tasks retain peripheral ownership.
-    fn diagnostic(&self, max_age_ms: u64) -> SampleStatus {
-        self.0.lock(|cell| match *cell.borrow() {
-            None => SampleStatus { state: "WAITING", age_ms: None },
+    fn diagnostic(&self, max_age_ms: u64, sensor: Sensor) -> SampleStatus {
+        let status = self.0.lock(|cell| match *cell.borrow() {
+            None => SampleStatus { state: "WAITING", age_ms: None, error: None },
             Some((at, value, valid)) => {
                 let age_ms = Instant::now().duration_since(at).as_millis();
                 let state = if age_ms > max_age_ms {
@@ -58,9 +102,11 @@ impl<T: Copy> Latest<T> {
                 } else {
                     "OK"
                 };
-                SampleStatus { state, age_ms: Some(age_ms) }
+                SampleStatus { state, age_ms: Some(age_ms), error: None }
             }
-        })
+        });
+        if matches!(status.state, "OK" | "NO_READING") { status }
+        else { SampleStatus { error: last_error(sensor), ..status } }
     }
     fn get(&self, max_age_ms: u64) -> Option<T> {
         self.0.lock(|cell| cell.borrow().as_ref().and_then(|(at, value, _)| {
@@ -120,19 +166,19 @@ pub fn spawn(spawner: Spawner, i2c: I2C0<'static>, sda: crate::config::hardware:
             let shared = BUS.init(bus::Bus::new(driver.with_sda(sda).with_scl(scl).into_async()));
             let device = bus::Device(shared);
             if let Err(e) = spawner.spawn(distance::run(device)) {
-                esp_println::println!("VL53L1X spawn: {:?}", e);
+                fail(Sensor::Distance, format_args!("spawn: {:?}", e));
             }
             if let Err(e) = spawner.spawn(imu::run(device)) {
-                esp_println::println!("MPU6050 spawn: {:?}", e);
+                fail(Sensor::Imu, format_args!("spawn: {:?}", e));
             }
             if let Err(e) = spawner.spawn(barometer::run(device)) {
-                esp_println::println!("BMP280 spawn: {:?}", e);
+                fail(Sensor::Barometer, format_args!("spawn: {:?}", e));
             }
         }
         Err(e) => esp_println::println!("Sensor bus init: {:?}", e),
     }
     if let Err(e) = spawner.spawn(battery::run(adc, pin)) {
-        esp_println::println!("Battery spawn: {:?}", e);
+        fail(Sensor::Battery, format_args!("spawn: {:?}", e));
     }
 }
 
@@ -141,6 +187,8 @@ pub fn spawn(spawner: Spawner, i2c: I2C0<'static>, sda: crate::config::hardware:
 pub struct SampleStatus {
     pub state: &'static str,
     pub age_ms: Option<u64>,
+    /// Last failure reason; only present while the sensor is not healthy.
+    pub error: Option<Reason>,
 }
 
 #[derive(Serialize)]
@@ -150,14 +198,17 @@ pub struct Diagnostics {
     pub barometer: SampleStatus,
     pub battery: SampleStatus,
     pub readings: Snapshot,
+    /// 7-bit addresses that ACKed the last bus scan (run after an IMU init failure).
+    pub i2c_found: heapless::Vec<u8, 16>,
 }
 
 pub fn diagnostics() -> Diagnostics {
     Diagnostics {
-        distance: DISTANCE.diagnostic(u64::from(cfg::DISTANCE_PERIOD_MS) * 3),
-        imu: IMU.diagnostic(cfg::IMU_PERIOD_MS * 5),
-        barometer: BAROMETER.diagnostic(cfg::BAROMETER_PERIOD_MS * 3),
-        battery: BATTERY.diagnostic(cfg::BATTERY_PERIOD_MS * 3),
+        distance: DISTANCE.diagnostic(u64::from(cfg::DISTANCE_PERIOD_MS) * 3, Sensor::Distance),
+        imu: IMU.diagnostic(cfg::IMU_PERIOD_MS * 5, Sensor::Imu),
+        barometer: BAROMETER.diagnostic(cfg::BAROMETER_PERIOD_MS * 3, Sensor::Barometer),
+        battery: BATTERY.diagnostic(cfg::BATTERY_PERIOD_MS * 3, Sensor::Battery),
         readings: snapshot(),
+        i2c_found: I2C_FOUND.lock(|cell| cell.borrow().clone()),
     }
 }

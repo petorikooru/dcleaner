@@ -2,7 +2,7 @@
 use embassy_time::{with_timeout, Delay, Duration, Timer};
 use vl53l1x_driver::{InitConfig, IoVoltage, Vl53l1xAsync};
 use crate::config::sensors as cfg;
-use super::{bus::Device, State, DISTANCE};
+use super::{bus::Device, fail, Sensor, State, DISTANCE};
 
 type Driver = Vl53l1xAsync<Device, Delay>;
 type Error = vl53l1x_driver::Error<super::bus::BusError>;
@@ -30,12 +30,12 @@ async fn sample(driver: &mut Driver) -> Result<Option<u32>, Error> {
 #[embassy_executor::task]
 pub async fn run(device: Device) {
     if cfg::DISTANCE_PERIOD_MS <= 100 || cfg::DISTANCE_PERIOD_MS > 10_000 {
-        esp_println::println!("VL53L1X invalid period");
+        fail(Sensor::Distance, format_args!("invalid period"));
         return;
     }
     let mut driver = match Driver::with_address(device, Delay, cfg::VL53L1X_ADDRESS) {
         Ok(driver) => driver,
-        Err(_) => { esp_println::println!("VL53L1X invalid address"); return; }
+        Err(_) => { fail(Sensor::Distance, format_args!("invalid address")); return; }
     };
     let mut state = State::Initializing;
     loop {
@@ -43,14 +43,16 @@ pub async fn run(device: Device) {
             State::Initializing => {
                 match with_timeout(Duration::from_secs(3), initialize(&mut driver)).await {
                     Ok(Ok(())) => State::Sampling,
-                    _ => { DISTANCE.set(None); esp_println::println!("VL53L1X init failed"); State::Recovering }
+                    Ok(Err(_)) => { DISTANCE.set(None); fail(Sensor::Distance, format_args!("init failed (driver/bus error)")); State::Recovering }
+                    Err(_) => { DISTANCE.set(None); fail(Sensor::Distance, format_args!("init timed out (3 s)")); State::Recovering }
                 }
             }
             State::Sampling => {
                 match with_timeout(Duration::from_millis(u64::from(cfg::DISTANCE_PERIOD_MS) * 3),
                     sample(&mut driver)).await {
                     Ok(Ok(value)) => { DISTANCE.publish_range(value); State::Sampling }
-                    _ => { DISTANCE.set(None); esp_println::println!("VL53L1X read failed"); State::Recovering }
+                    Ok(Err(_)) => { DISTANCE.set(None); fail(Sensor::Distance, format_args!("read failed (driver/bus error)")); State::Recovering }
+                    Err(_) => { DISTANCE.set(None); fail(Sensor::Distance, format_args!("read timed out")); State::Recovering }
                 }
             }
             State::Recovering => {

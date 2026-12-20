@@ -45,6 +45,26 @@ fn form(body: &[u8]) -> Option<Credentials> {
     Credentials::new(ssid?.as_str(), password?.as_str())
 }
 
+/// Setup-page bench pulse: `left`/`right` in -100..=100 percent (capped by
+/// MAX_DUTY_PERCENT), `blower` 0/1, `ms` lease length (capped by MAX_LEASE_MS).
+fn bench(body: &[u8]) -> Result<(), &'static str> {
+    const BAD: &str = "Invalid request";
+    let (mut left, mut right, mut blower, mut ms) = (0i8, 0i8, false, 0u16);
+    for field in body.split(|b| *b == b'&') {
+        let i = field.iter().position(|b| *b == b'=').ok_or(BAD)?;
+        let value = core::str::from_utf8(&field[i+1..]).map_err(|_| BAD)?;
+        match &field[..i] {
+            b"left" => left = value.parse().map_err(|_| BAD)?,
+            b"right" => right = value.parse().map_err(|_| BAD)?,
+            b"blower" => blower = value == "1",
+            b"ms" => ms = value.parse().map_err(|_| BAD)?,
+            _ => return Err(BAD),
+        }
+    }
+    if crate::actuators::control::start_setup(left, right, blower, ms) { Ok(()) }
+    else { Err("Rejected: busy, cooling down, driver fault, or values out of range") }
+}
+
 async fn write_all(socket: &mut TcpSocket<'_>, mut bytes: &[u8]) -> Result<(), ()> {
     while !bytes.is_empty() {
         let n = socket.write(bytes).await.map_err(|_| ())?;
@@ -105,7 +125,7 @@ async fn request(
                 respond(socket, "403 Forbidden", "text/plain", "Not allowed").await?;
             } else {
                 let snapshot = super::diagnostics::snapshot(record, scanner);
-                let mut json = [0u8; 2048];
+                let mut json = [0u8; 4096];
                 let n = serde_json_core::to_slice(&snapshot, &mut json).map_err(|_| ())?;
                 let body = core::str::from_utf8(&json[..n]).map_err(|_| ())?;
                 respond(socket, "200 OK", "application/json", body).await?;
@@ -142,16 +162,24 @@ async fn request(
         } else { respond(socket,"200 OK","text/html; charset=utf-8",PAGE).await?; }
         return Ok(false);
     }
-    if method != "POST" || !matches!(path, "/api/wifi" | "/api/cancel") || !host || !form_type || !guard {
+    if method != "POST" || !matches!(path, "/api/wifi" | "/api/cancel" | "/api/bench") || !host || !form_type || !guard {
         respond(socket,"403 Forbidden","text/plain","Not allowed").await?;
         return Ok(false);
     }
     let cancel = path == "/api/cancel";
+    let is_bench = path == "/api/bench";
     let len = content.or(if cancel { Some(0) } else { None }).filter(|n| *n <= MAX_BODY && end+*n <= MAX_REQUEST).ok_or(())?;
     while used < end+len {
         let n = socket.read(&mut bytes[used..end+len]).await.map_err(|_| ())?;
         if n == 0 { return Err(()); }
         used += n;
+    }
+    if is_bench {
+        match bench(&bytes[end..end+len]) {
+            Ok(()) => respond(socket,"200 OK","text/plain","Started").await?,
+            Err(reason) => respond(socket,"409 Conflict","text/plain",reason).await?,
+        }
+        return Ok(false);
     }
     let mut next = record.clone();
     if cancel {

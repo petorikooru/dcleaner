@@ -14,6 +14,8 @@ pub struct Lease {
     pub blower: bool,
     pub expires: Instant,
     navigation: bool,
+    /// Started from the setup-AP diagnostics page; exempt from the lift interlock.
+    setup: bool,
 }
 
 struct Control {
@@ -70,7 +72,7 @@ pub fn current() -> Option<Lease> {
     let blocked = crate::lift::blocked();
     CONTROL.lock(|cell| {
         let mut c = cell.borrow_mut();
-        if c.lease.is_some_and(|l| blocked || Instant::now() >= l.expires) {
+        if c.lease.is_some_and(|l| (blocked && !l.setup) || Instant::now() >= l.expires) {
             c.lease = None;
             c.last_stop = Some(Instant::now());
         }
@@ -79,7 +81,20 @@ pub fn current() -> Option<Lease> {
 }
 
 pub fn start(left: i8, right: i8, blower: bool, duration: u16) -> bool {
-    if crate::lift::blocked() || crate::navigation::active() || crate::ota::INDICATOR_ACTIVE.load(Ordering::Acquire) || !cfg::BENCH_ENABLED || duration == 0 || duration > cfg::MAX_LEASE_MS
+    start_inner(left, right, blower, duration, false)
+}
+
+/// Bounded bench pulse from the setup-AP diagnostics page. Only valid while
+/// provisioning is active. Ignores BENCH_ENABLED and the lift interlock (a
+/// bench test is done with wheels off the floor) but keeps every other limit:
+/// duty cap, lease cap, cooldown, fault latch, and no concurrent navigation.
+pub fn start_setup(left: i8, right: i8, blower: bool, duration: u16) -> bool {
+    crate::network::provision::ACTIVE.load(Ordering::Acquire)
+        && start_inner(left, right, blower, duration, true)
+}
+
+fn start_inner(left: i8, right: i8, blower: bool, duration: u16, setup: bool) -> bool {
+    if (!setup && crate::lift::blocked()) || crate::navigation::active() || crate::ota::INDICATOR_ACTIVE.load(Ordering::Acquire) || !(setup || cfg::BENCH_ENABLED) || duration == 0 || duration > cfg::MAX_LEASE_MS
         || duty_pair(left, cfg::MAX_DUTY_PERCENT).is_none()
         || duty_pair(right, cfg::MAX_DUTY_PERCENT).is_none()
         || (left == 0 && right == 0 && !blower) {
@@ -92,7 +107,7 @@ pub fn start(left: i8, right: i8, blower: bool, duration: u16) -> bool {
             || c.last_stop.is_some_and(|t| now.duration_since(t) < Duration::from_millis(cfg::BETWEEN_RUNS_MS)) {
             return false;
         }
-        c.lease = Some(Lease { left, right, blower, expires: now + Duration::from_millis(u64::from(duration)), navigation: false });
+        c.lease = Some(Lease { left, right, blower, expires: now + Duration::from_millis(u64::from(duration)), navigation: false, setup });
         true
     })
 }
@@ -148,7 +163,7 @@ pub fn navigation_drive(left: i8, right: i8, blower: bool, duration: u16) -> boo
             || c.last_stop.is_some_and(|at| now.duration_since(at) < Duration::from_millis(cfg::BETWEEN_RUNS_MS)) {
             return false;
         }
-        c.lease = Some(Lease { left, right, blower, navigation: true,
+        c.lease = Some(Lease { left, right, blower, navigation: true, setup: false,
             expires: now + Duration::from_millis(u64::from(duration)) });
         true
     })

@@ -1,5 +1,5 @@
-//! Read-only setup diagnostics. Observe existing task snapshots without
-//! touching sensors, flash, actuators, or network credentials.
+//! Setup diagnostics. The snapshot only observes existing task snapshots;
+//! bench pulses are a separate guarded POST (/api/bench) handled in http.rs.
 use core::sync::atomic::Ordering;
 use embassy_time::Instant;
 use serde::Serialize;
