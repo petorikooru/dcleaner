@@ -1,6 +1,6 @@
 //! Supervised experimental coverage. Confirm motor polarity, gyro mounting,
 //! stopping distance, physical cutoff and a flat enclosed test area first.
-pub const ENABLED: bool = false;
+pub const ENABLED: bool = true;
 pub const FORWARD_DUTY: i8 = 20;
 pub const TURN_DUTY: i8 = 18;
 pub const LEFT_POLARITY: i8 = 1;
@@ -21,4 +21,4 @@ pub const LEASE_MS: u16 = 100;
 pub const BROKER_HEARTBEAT_MS: u64 = 2_000;
 // Conservative experimental pack-voltage guard, NOT per-cell protection.
 pub const MIN_PACK_V: f32 = 13.2;
-pub const BLOWER_ENABLED: bool = false;
+pub const BLOWER_ENABLED: bool = true;

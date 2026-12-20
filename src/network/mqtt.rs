@@ -82,6 +82,7 @@ pub async fn run(stack: Stack<'static>) {
 
     // Wait for the radio before obtaining cryptographic seed material.
     stack.wait_config_up().await;
+    let boot_id = fresh_reboot_nonce();
     let rng = RNG.init(SessionRng::new());
     let tls = match Tls::new(rng) {
         Ok(tls) => tls,
@@ -99,6 +100,12 @@ pub async fn run(stack: Stack<'static>) {
             Timer::after_secs(1).await;
             continue;
         }
+        // A committed remote reboot belongs to the flash task, even if this
+        // MQTT session disconnects before its acknowledgement.
+        if ota::REMOTE_REBOOT_PENDING.load(Ordering::Acquire) {
+            Timer::after_millis(100).await;
+            continue;
+        }
         // Queue reset behind any old flash request, then discard stale replies.
         if ota::REQUEST.try_send(Request::Reset).is_ok() {
             let _ = with_timeout(Duration::from_secs(20), async {
@@ -108,7 +115,7 @@ pub async fn run(stack: Stack<'static>) {
             }).await;
         }
         advance(&mut state, Event::NetworkReady);
-        if let Err(error) = session(stack, &tls, host, user, password, &topics, &mut controller, &mut state).await {
+        if let Err(error) = session(stack, &tls, host, user, password, &topics, &mut controller, &mut state, &boot_id).await {
             esp_println::println!("MQTT session ended: {:?}", error);
         }
         crate::navigation::stop();
@@ -129,6 +136,7 @@ async fn session(
     topics: &Topics,
     controller: &mut Controller,
     state: &mut State,
+    boot_id: &heapless::String<32>,
 ) -> Result<(), Error> {
     let timeout = Duration::from_secs(cfg::IO_TIMEOUT_SECS);
     let addresses = with_timeout(timeout, stack.dns_query(host, DnsQueryType::A))
@@ -227,6 +235,8 @@ async fn session(
     let mut manual = crate::actuators::manual::Controller::new();
     let mut manual_events = Deque::<crate::actuators::manual::Reply, 4>::new();
     let mut ota_reply: Option<Ack> = None;
+    let mut reboot_reply: Option<RemoteRebootReply> = None;
+    let mut reboot_challenge: Option<(heapless::String<32>, Instant)> = None;
     // Added capability and health metadata; bounded buffer, still well below MAX_PACKET.
     let mut payload = [0u8; 2048];
 
@@ -235,7 +245,7 @@ async fn session(
         if !stack.is_link_up() || !stack.is_config_up() {
             return Err(Error::Tcp);
         }
-        if pending.as_ref().is_some_and(|(_, deadline, _, _)| now >= *deadline)
+        if pending.as_ref().is_some_and(|(_, deadline, _, _, _)| now >= *deadline)
             || ping_deadline.is_some_and(|deadline| now >= deadline)
         {
             return Err(Error::KeepAlive);
@@ -247,6 +257,10 @@ async fn session(
                 availability = false;
                 Some((&topics.availability, true, true, true, false,
                     copy_payload(&mut payload, br#"{"online":true}"#)?))
+            } else if ready && reboot_reply.is_some() {
+                let reply = reboot_reply.take().ok_or(Error::Protocol)?;
+                let reboot = reply.event == "REBOOT_ACCEPTED";
+                Some((&topics.event, true, false, false, reboot, encode(&mut payload, &reply)?))
             } else if ready && ota_reply.is_some() {
                 let reply = ota_reply.take().ok_or(Error::Protocol)?;
                 let reboot = reply.event == "OTA_REBOOTING";
@@ -267,6 +281,7 @@ async fn session(
                         actuator: crate::actuators::control::snapshot(),
                         navigation: crate::navigation::snapshot(), lift: crate::lift::snapshot(),
                         uptime_ms: Instant::now().as_millis(),
+                        boot_id: (*boot_id).clone(),
                         capabilities: Capabilities::current(),
                     })?))
             } else if ready {
@@ -297,7 +312,8 @@ async fn session(
                 let id = with_timeout(timeout, client.publish(&options, (&payload[..length]).into()))
                     .await.map_err(|_| Error::Protocol)?.map_err(|_| Error::Protocol)?;
                 if qos1 {
-                    pending = Some((id.ok_or(Error::Protocol)?, Instant::now() + timeout, online_message, reboot));
+                    let remote_reboot = reboot && topic == &topics.event;
+                    pending = Some((id.ok_or(Error::Protocol)?, Instant::now() + timeout, online_message, reboot, remote_reboot));
                 }
                 next_ping = Instant::now() + period;
             }
@@ -320,11 +336,13 @@ async fn session(
         match with_timeout(timeout, client.poll_body(header)).await {
             Ok(Ok(MqttEvent::Pingresp)) => { ping_deadline = None; crate::navigation::heartbeat(); },
             Ok(Ok(MqttEvent::PublishAcknowledged(ack))) => {
-                if let Some((id, _, online_message, reboot)) = pending {
+                if let Some((id, _, online_message, reboot, remote_reboot)) = pending {
                     if id == ack.packet_identifier {
                         pending = None;
                         crate::navigation::heartbeat();
-                        if reboot { ota::REBOOT_ACK.signal(()); }
+                        if remote_reboot {
+                            if ota::REMOTE_REBOOT_PENDING.load(Ordering::Acquire) { ota::REMOTE_REBOOT_ACK.signal(()); }
+                        } else if reboot { ota::REBOOT_ACK.signal(()); }
                         if online_message {
                             ready = true;
                             advance(state, Event::Connected);
@@ -337,14 +355,51 @@ async fn session(
             Ok(Ok(MqttEvent::PublishRejected(_))) => return Err(Error::Protocol),
             Ok(Ok(MqttEvent::Publish(message))) => {
                 crate::navigation::heartbeat();
-                if !message.retain {
+                if !message.retain && !ota::REMOTE_REBOOT_PENDING.load(Ordering::Acquire) {
                     if let Some(name) = message.topic.name() {
                         let topic: &MqttString<'_> = name.as_ref();
                         if topic.as_str() == topics.cmd.as_str() {
                             let bytes: &[u8] = message.message.as_ref();
                             let parsed = serde_json_core::from_slice::<ota_protocol::Command<'_>>(bytes).ok();
                             if ready && bytes.len() <= 512 && parsed.as_ref().is_some_and(|(cmd, _)|
+                                matches!(cmd.command, "REBOOT_PREPARE" | "REBOOT")) {
+                                if let Some((cmd, used)) = parsed.as_ref() {
+                                    if ota_protocol::valid_id(cmd.command_id) &&
+                                        bytes[*used..].iter().all(|b| b.is_ascii_whitespace()) &&
+                                        reboot_reply.is_none() {
+                                        let mut id = heapless::String::<48>::new();
+                                        id.push_str(cmd.command_id).map_err(|_| Error::Protocol)?;
+                                        let mut reply = RemoteRebootReply { event: "REBOOT_REJECTED",
+                                            command_id: id, reason: "NOT_IDLE_OR_OTA_BUSY", nonce: None,
+                                            boot_id: (*boot_id).clone() };
+                                        if cmd.command == "REBOOT_PREPARE" {
+                                            reboot_challenge = None;
+                                            if ota::remote_reboot_idle() && ota_reply.is_none() {
+                                                let nonce = fresh_reboot_nonce();
+                                                reboot_challenge = Some((nonce.clone(), Instant::now() + Duration::from_secs(10)));
+                                                reply.event = "REBOOT_CHALLENGE";
+                                                reply.reason = "READY";
+                                                reply.nonce = Some(nonce);
+                                            }
+                                        } else {
+                                            // Consume the challenge even on failure; a duplicate
+                                            // execute cannot reboot the next boot or MQTT session.
+                                            let valid = reboot_challenge.take().is_some_and(|(nonce, deadline)|
+                                                cmd.nonce == Some(nonce.as_str()) && Instant::now() < deadline);
+                                            if !valid {
+                                                reply.reason = "INVALID_OR_EXPIRED_CHALLENGE";
+                                            } else if ota::remote_reboot_idle() && ota_reply.is_none() {
+                                                let response = ota_exchange(Request::RemoteReboot(reply.command_id.clone(), Instant::now() + Duration::from_secs(3))).await?;
+                                                reply.event = response.event;
+                                                reply.reason = response.reason.unwrap_or("UNKNOWN");
+                                            }
+                                        }
+                                        reboot_reply = Some(reply);
+                                    }
+                                }
+                            } else if ready && bytes.len() <= 512 && parsed.as_ref().is_some_and(|(cmd, _)|
                                 matches!(cmd.command, "OTA_PREPARE" | "OTA_UPDATE")) {
+                                reboot_challenge = None;
                                 if ota_reply.is_some() { return Err(Error::Protocol); }
                                 manual.block();
                                 manual_events.clear();
@@ -363,6 +418,8 @@ async fn session(
                                     base: topics.base.clone(), bytes: data, nonce,
                                 }).await?);
                             } else {
+                                // A different control command invalidates an outstanding reboot challenge.
+                                reboot_challenge = None;
                                 let manual_reply = if ready && bytes.len() <= 512 && manual_events.len() < 4 {
                                     manual.handle(bytes)
                                 } else { None };
@@ -408,6 +465,23 @@ async fn session(
     }
 }
 
+fn fresh_reboot_nonce() -> heapless::String<32> {
+    let mut random = [0u8; 16];
+    for part in random.chunks_exact_mut(4) {
+        part.copy_from_slice(&esp_hal::rng::Rng::new().random().to_le_bytes());
+    }
+    ota_protocol::nonce_hex(&random)
+}
+
+#[derive(Serialize)]
+struct RemoteRebootReply {
+    event: &'static str,
+    command_id: heapless::String<48>,
+    reason: &'static str,
+    nonce: Option<heapless::String<32>>,
+    boot_id: heapless::String<32>,
+}
+
 fn robot_state(controller: &Controller) -> (&'static str, Reason) {
     if crate::navigation::operator_paused() { ("PAUSED", Reason::OperatorPause) }
     else if crate::navigation::paused() { ("PAUSED", Reason::PickupInterlock) }
@@ -419,6 +493,7 @@ fn robot_state(controller: &Controller) -> (&'static str, Reason) {
 #[derive(Serialize)]
 struct Capabilities {
     protocol_revision: u8,
+    remote_reboot: bool,
     supervised_cleaning: bool,
     operator_pause: bool,
     manual_drive: bool,
@@ -433,17 +508,18 @@ struct Capabilities {
     cleaning_ready: bool,
     resume_ready: bool,
     position_odometry: bool,
+    readiness_check: bool,
 }
 impl Capabilities {
     fn current() -> Self {
         use crate::config::{actuators as a, drive as d, navigation as n};
-        Self { protocol_revision: 2, supervised_cleaning: n::ENABLED,
+        Self { protocol_revision: 2, remote_reboot: true, supervised_cleaning: n::ENABLED,
             operator_pause: n::ENABLED, manual_drive: d::ENABLED,
             manual_reverse: d::ENABLED && d::ALLOW_REVERSE,
             manual_turns: d::ENABLED && d::ALLOW_TURNS,
             manual_max_duty: d::MAX_DUTY, manual_lease_ms: d::LEASE_MS,
             bench_tests: a::BENCH_ENABLED, sensor_health: true,
-            relative_heading: true, position_odometry: false,
+            relative_heading: true, position_odometry: false, readiness_check: true,
             manual_ready: crate::actuators::control::drive_ready(),
             cleaning_ready: crate::navigation::ready(), resume_ready: crate::navigation::resume_ready() }
     }
@@ -451,6 +527,7 @@ impl Capabilities {
 
 #[derive(Serialize)]
 struct Status {
+    boot_id: heapless::String<32>,
     state: &'static str,
     reason: Reason,
     firmware_version: &'static str,

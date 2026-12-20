@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "dcleaning"
-version = "0.1.13"
+version = "0.1.18"
 dependencies = [
  "dotenvy",
  "ed25519-dalek",

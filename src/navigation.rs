@@ -97,6 +97,27 @@ pub fn ready() -> bool {
         && sample.yaw_deg.is_some_and(f32::is_finite)
         && sample.battery_v.is_some_and(|v| v.is_finite() && v >= cfg::MIN_PACK_V)
 }
+/// Read-only explanation of a cleaning readiness snapshot. No new state,
+/// authorization, leases, interlock overrides, or fault resets.
+pub fn readiness_reason() -> &'static str {
+    if ready() { return "READY"; }
+    if !TASK_RUNNING.load(Ordering::Acquire) { return "NAVIGATION_TASK_NOT_RUNNING"; }
+    if !cfg::ENABLED { return "NAVIGATION_DISABLED"; }
+    if crate::network::provision::ACTIVE.load(Ordering::Acquire) { return "PROVISIONING_ACTIVE"; }
+    if crate::ota::INDICATOR_ACTIVE.load(Ordering::Acquire) { return "OTA_BLOCKED"; }
+    if control::faulted() { return "ACTUATOR_FAULT"; }
+    if !broker_fresh() { return "BROKER_STALE"; }
+    if !valid_config() { return "INVALID_NAVIGATION_CONFIG"; }
+    if active() { return "NAVIGATION_BUSY"; }
+    if crate::lift::blocked() { return "LIFT_BLOCKED"; }
+    if !control::outputs_disabled() { return "OUTPUTS_NOT_DISABLED"; }
+    let sample = crate::sensors::snapshot();
+    if !sample.distance_mm.is_some_and(|v| v >= cfg::HARD_STOP_MM) { return "RANGE_UNAVAILABLE_OR_CLOSE"; }
+    if !sample.yaw_deg.is_some_and(f32::is_finite) { return "YAW_UNAVAILABLE"; }
+    if !sample.battery_v.is_some_and(|v| v.is_finite() && v >= cfg::MIN_PACK_V) { return "BATTERY_UNAVAILABLE_OR_LOW"; }
+    // Checks may have changed while taking the diagnostic snapshot.
+    "READINESS_CHANGED_RECHECK"
+}
 pub fn start() -> bool {
     if !ready() { return false; }
     PAUSED.store(false, Ordering::Release);

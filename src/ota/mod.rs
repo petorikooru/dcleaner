@@ -13,12 +13,24 @@ pub static READY: AtomicBool = AtomicBool::new(false);
 /// LED notification only; does not affect OTA authorization.
 pub static INDICATOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static INDICATOR_FAULT: AtomicBool = AtomicBool::new(false);
+/// Prevent other MQTT commands while a remote reset is committed.
+pub static REMOTE_REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
+
+pub fn remote_reboot_idle() -> bool {
+    !REMOTE_REBOOT_PENDING.load(Ordering::Acquire)
+        && !INDICATOR_ACTIVE.load(Ordering::Acquire)
+        && !crate::network::provision::ACTIVE.load(Ordering::Acquire)
+        && !crate::navigation::active()
+        && !crate::actuators::control::faulted()
+        && crate::actuators::control::outputs_disabled()
+}
 
 pub enum Request {
     Command { base: String<160>, bytes: Vec<u8, 512>, nonce: [u8; 16] },
     Chunk(Vec<u8, { CHUNK + HEADER }>),
     Reset,
     Stop,
+    RemoteReboot(String<48>, Instant),
     WifiSave(dcleaning::wifi_credentials::Record),
 }
 pub static REQUEST: Channel<CriticalSectionRawMutex, Request, 2> = Channel::new();
@@ -26,6 +38,7 @@ pub static RESPONSE: Channel<CriticalSectionRawMutex, Ack, 2> = Channel::new();
 /// Separate signal prevents startup health from being dropped by a full MQTT request queue.
 pub static SYSTEM_HEALTHY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 pub static REBOOT_ACK: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+pub static REMOTE_REBOOT_ACK: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 fn ack(event: &'static str, id: &str, offset: u32, reason: Option<&'static str>) -> Ack {
     let mut command_id = String::new();
@@ -118,6 +131,31 @@ pub async fn run(mut storage: FlashStorage<'static>) {
             transfer.reset();
         }
         let result = match request {
+            Request::RemoteReboot(id, deadline) => {
+                // This task owns flash. Never reset a challenged/in-flight OTA,
+                // an unconfirmed boot, a startup provisioning gesture or a live actuator.
+                if Instant::now() >= deadline || transfer.state != State::Idle || !gesture_cleared ||
+                    (!healthy && target.as_ref().is_some_and(|target| target.unconfirmed)) ||
+                    !remote_reboot_idle() {
+                    ack("REBOOT_REJECTED", &id, 0, Some("NOT_IDLE_OR_OTA_BUSY"))
+                } else {
+                    REMOTE_REBOOT_ACK.reset();
+                    REMOTE_REBOOT_PENDING.store(true, Ordering::Release);
+                    RESPONSE.send(ack("REBOOT_ACCEPTED", &id, 0, Some("REBOOT_PENDING"))).await;
+                    // Independent bounded PUBACK signal. The flash
+                    // task remains exclusive until reset (or final safety rejection).
+                    let _ = with_timeout(Duration::from_secs(5), REMOTE_REBOOT_ACK.wait()).await;
+                    Timer::after_millis(100).await;
+                    if !crate::network::provision::ACTIVE.load(Ordering::Acquire)
+                        && !crate::navigation::active()
+                        && !crate::actuators::control::faulted()
+                        && crate::actuators::control::outputs_disabled() {
+                        esp_hal::system::software_reset();
+                    }
+                    REMOTE_REBOOT_PENDING.store(false, Ordering::Release);
+                    continue;
+                }
+            }
             Request::WifiSave(record) => {
                 let saved = transfer.state == State::Idle && crate::network::provision::storage::save(&mut storage, record).is_ok();
                 crate::network::provision::SAVE_RESULT.signal(saved);

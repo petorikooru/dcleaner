@@ -56,6 +56,18 @@ impl Controller {
 
     pub fn handle(&mut self, bytes: &[u8]) -> Option<Reply> {
         let (cmd, used) = serde_json_core::from_slice::<Wire<'_>>(bytes).ok()?;
+        // Read-only query; do not consume challenges, stop sessions, clear
+        // faults, reset cooldowns, or change actuator/navigation state.
+        if cmd.command == "READY_CHECK" {
+            let mut reply = Reply { event: "READY_STATUS", command_id: String::new(),
+                reason: "INVALID_COMMAND", nonce: None };
+            if bytes.len() > 512 || !valid_id(cmd.command_id)
+                || bytes[used..].iter().any(|b| !b.is_ascii_whitespace()) { return Some(reply); }
+            if reply.command_id.push_str(cmd.command_id).is_err() { return Some(reply); }
+            reply.reason = if self.blocked { "OTA_BLOCKED" }
+                else { crate::navigation::readiness_reason() };
+            return Some(reply);
+        }
         if matches!(cmd.command, "MANUAL_PREPARE" | "MANUAL_START" | "MANUAL_RENEW" | "CLEAN_PAUSE") {
             let pause = cmd.command == "CLEAN_PAUSE";
             let mut reply = Reply { event: if pause { "CLEAN_REJECTED" } else { "MANUAL_REJECTED" },
