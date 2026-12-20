@@ -227,7 +227,8 @@ async fn session(
     let mut manual = crate::actuators::manual::Controller::new();
     let mut manual_events = Deque::<crate::actuators::manual::Reply, 4>::new();
     let mut ota_reply: Option<Ack> = None;
-    let mut payload = [0u8; 1024];
+    // Added capability and health metadata; bounded buffer, still well below MAX_PACKET.
+    let mut payload = [0u8; 2048];
 
     loop {
         let now = Instant::now();
@@ -251,24 +252,38 @@ async fn session(
                 let reboot = reply.event == "OTA_REBOOTING";
                 esp_println::println!("OTA: {} offset={}", reply.event, reply.next_offset);
                 Some((&topics.ota_ack, true, false, false, reboot, encode(&mut payload, &reply)?))
+            } else if ready && !manual_events.is_empty() {
+                // Challenge/renewal events are time-sensitive. Do not let an
+                // immediate status refresh delay every token acknowledgement.
+                let event = manual_events.pop_front().ok_or(Error::Protocol)?;
+                Some((&topics.event, true, false, false, false, encode(&mut payload, &event)?))
             } else if ready && now >= next_status {
-                next_status = now + Duration::from_secs(if crate::navigation::active() { 1 } else { cfg::STATUS_INTERVAL_SECS });
+                next_status = now + Duration::from_secs(if crate::navigation::active() || crate::actuators::control::drive_active() { 1 } else { cfg::STATUS_INTERVAL_SECS });
+                let (state_name, reason) = robot_state(controller);
                 Some((&topics.status, true, true, false, false,
-                    encode(&mut payload, &Status { state: if crate::navigation::paused() { "PAUSED" } else if crate::navigation::active() { "CLEANING" } else { controller.state() }, reason: if crate::navigation::paused() { Reason::PickupInterlock } else if crate::navigation::active() { Reason::SupervisedTest } else { controller.reason() }, firmware_version: env!("CARGO_PKG_VERSION"), ota_ready: ota::READY.load(Ordering::Acquire), actuator: crate::actuators::control::snapshot(), navigation: crate::navigation::snapshot(), lift: crate::lift::snapshot() })?))
+                    encode(&mut payload, &Status {
+                        state: state_name, reason, firmware_version: env!("CARGO_PKG_VERSION"),
+                        ota_ready: ota::READY.load(Ordering::Acquire),
+                        actuator: crate::actuators::control::snapshot(),
+                        navigation: crate::navigation::snapshot(), lift: crate::lift::snapshot(),
+                        uptime_ms: Instant::now().as_millis(),
+                        capabilities: Capabilities::current(),
+                    })?))
             } else if ready {
-                if let Some(event) = manual_events.pop_front() {
-                    Some((&topics.event, true, false, false, false, encode(&mut payload, &event)?))
-                } else if let Some(event) = events.pop_front() {
+                if let Some(event) = events.pop_front() {
                     Some((&topics.event, true, false, false, false, encode(&mut payload, &event)?))
                 } else if now >= next_telemetry {
                     next_telemetry = now + Duration::from_secs(cfg::TELEMETRY_INTERVAL_SECS);
                     let sensors = crate::sensors::snapshot();
                     Some((&topics.telemetry, false, false, false, false,
                         encode(&mut payload, &Telemetry {
-                            device_id: user, state: if crate::navigation::paused() { "PAUSED" } else if crate::navigation::active() { "CLEANING" } else { controller.state() },
+                            device_id: user, state: robot_state(controller).0,
                             distance_mm: sensors.distance_mm, yaw_deg: sensors.yaw_deg, battery_v: sensors.battery_v,
                             accel_mps2: sensors.accel_mps2, gyro_dps: sensors.gyro_dps,
                             temperature_c: sensors.temperature_c, pressure_hpa: sensors.pressure_hpa,
+                            uptime_ms: Instant::now().as_millis(),
+                            heading_valid: sensors.yaw_deg.is_some_and(f32::is_finite),
+                            sensor_health: crate::sensors::remote_health(),
                         })?))
                 } else { None }
             } else { None };
@@ -332,6 +347,7 @@ async fn session(
                                 matches!(cmd.command, "OTA_PREPARE" | "OTA_UPDATE")) {
                                 if ota_reply.is_some() { return Err(Error::Protocol); }
                                 manual.block();
+                                manual_events.clear();
                                 with_timeout(Duration::from_secs(1), async {
                                     while !crate::actuators::control::outputs_disabled() {
                                         Timer::after_millis(10).await;
@@ -359,6 +375,7 @@ async fn session(
                                     let outcome = controller.handle(bytes, None);
                                     if outcome.event == "COMMAND_ACCEPTED" {
                                         manual.stop();
+                                        manual_events.clear();
                                         // STOP cancels a transfer before its commit point.
                                         let _ = ota::REQUEST.try_send(Request::Stop);
                                     }
@@ -367,7 +384,10 @@ async fn session(
                                     }
                                 }
                             }
-                            next_status = Instant::now();
+                            // Repeated manual renewals must not starve telemetry.
+                            if !parsed.as_ref().is_some_and(|(cmd, _)| cmd.command == "MANUAL_RENEW") {
+                                next_status = Instant::now();
+                            }
                         } else if ready && topic.as_str() == topics.ota_chunk.as_str() {
                             // The host waits at each window boundary. If a rejection
                             // is queued, discard already-in-flight packets until it is sent.
@@ -388,6 +408,47 @@ async fn session(
     }
 }
 
+fn robot_state(controller: &Controller) -> (&'static str, Reason) {
+    if crate::navigation::operator_paused() { ("PAUSED", Reason::OperatorPause) }
+    else if crate::navigation::paused() { ("PAUSED", Reason::PickupInterlock) }
+    else if crate::navigation::active() { ("CLEANING", Reason::SupervisedTest) }
+    else if crate::actuators::control::drive_active() { ("MANUAL", Reason::ManualDrive) }
+    else { (controller.state(), controller.reason()) }
+}
+
+#[derive(Serialize)]
+struct Capabilities {
+    protocol_revision: u8,
+    supervised_cleaning: bool,
+    operator_pause: bool,
+    manual_drive: bool,
+    manual_reverse: bool,
+    manual_turns: bool,
+    manual_max_duty: u8,
+    manual_lease_ms: u16,
+    bench_tests: bool,
+    sensor_health: bool,
+    relative_heading: bool,
+    manual_ready: bool,
+    cleaning_ready: bool,
+    resume_ready: bool,
+    position_odometry: bool,
+}
+impl Capabilities {
+    fn current() -> Self {
+        use crate::config::{actuators as a, drive as d, navigation as n};
+        Self { protocol_revision: 2, supervised_cleaning: n::ENABLED,
+            operator_pause: n::ENABLED, manual_drive: d::ENABLED,
+            manual_reverse: d::ENABLED && d::ALLOW_REVERSE,
+            manual_turns: d::ENABLED && d::ALLOW_TURNS,
+            manual_max_duty: d::MAX_DUTY, manual_lease_ms: d::LEASE_MS,
+            bench_tests: a::BENCH_ENABLED, sensor_health: true,
+            relative_heading: true, position_odometry: false,
+            manual_ready: crate::actuators::control::drive_ready(),
+            cleaning_ready: crate::navigation::ready(), resume_ready: crate::navigation::resume_ready() }
+    }
+}
+
 #[derive(Serialize)]
 struct Status {
     state: &'static str,
@@ -397,6 +458,8 @@ struct Status {
     actuator: crate::actuators::control::Snapshot,
     navigation: crate::navigation::Snapshot,
     lift: crate::lift::Snapshot,
+    uptime_ms: u64,
+    capabilities: Capabilities,
 }
 
 #[derive(Serialize)]
@@ -410,6 +473,9 @@ struct Telemetry<'a> {
     gyro_dps: Option<[f32; 3]>,
     temperature_c: Option<f32>,
     pressure_hpa: Option<f32>,
+    uptime_ms: u64,
+    heading_valid: bool,
+    sensor_health: crate::sensors::RemoteHealth,
 }
 
 fn encode<T: Serialize>(buf: &mut [u8], value: &T) -> Result<usize, Error> {

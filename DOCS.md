@@ -1159,3 +1159,64 @@ IMU, ordinary yaw and rebuilding a lane without extending the session.
 Validate physical pickup, gentle level pickup (known IMU-only limitation),
 switch unplugging, put-down/recovery, STOP while paused, lost network,
 OTA cancellation, and reset before enabling autonomous motion.
+
+## Patch 0023: Android control and heading diagnostics (0.1.13)
+
+Based on uploaded commit 7f705488f490350ea9ca56dd772b1b6ba63e4b4a. No dependency or GPIO changes. This patch adds protocol revision 2 fields without removing existing topics or JSON keys. The installed robot must actually run this revision; code and fixtures do not prove a working hardware installation.
+
+### Manual floor mode (supervised; disabled by default)
+
+The new dedicated mode uses a session-local challenge controller (`src/actuators/drive.rs`), a host-testable direction/renewal policy (`src/drive_fsm.rs`) and the existing actuator mailbox and tasks. The network never writes GPIO. The only new control policy is a separate manual lease owner. Bench tests, navigation, setup, faults and OTA retain their existing controls. The pre-existing setup-AP bench test has its own special admission behavior; this patch does not extend that exemption to remote control.
+
+Configuration in `src/config/drive.rs`: ENABLED=false, MAX_DUTY=20, LEASE_MS=750, CHALLENGE_MS=2000, MIN_RANGE_MM=250. Values are preliminary engineering limits, not proven safe stopping distances or current ratings. The baseline bench configuration is separate (100%, 5000 ms maximum); do not use it as floor-drive permission. Verify power/current limits, correct wheel polarity, real stopping distance, IMU orientation, range sampling and independent physical cutoff before enabling. Physical hardware watchdog and redundant safety sensing are still required; this is not a safety-rated robot.
+
+Reverse and turning permissions default false independently. The front VL53L1X cannot detect rear/side obstacles or floor cliffs; do not enable those directions before validating the physical safeguards and an enclosed flat supervised area. Manual mode always leaves blower off. It requires fresh valid front range at or above the larger of MIN_RANGE_MM and navigation HARD_STOP_MM, valid MPU6050 yaw, valid battery voltage at/above existing MIN_PACK_V, lift interlock clear, no actuator faults, no navigation, OTA or provisioning, and configured motor polarities +/-1. Readiness additionally requires disabled outputs and the existing cooldown. Range and voltage guards also run during renewal and each actuator polling access. A lack of range target fails closed, even if sensor health means NO_READING rather than FAULT. No ADC-based battery percentage or cell-health inference.
+
+All examples below are individual non-retained QoS1 UTF-8 JSON objects on the existing topic base /cmd. Use new command IDs (ASCII letters/digits/underscore/hyphen, 1–48 characters; <=512 byte command). Subscribe to /event before sending anything. An accepted event is admission, not measured movement. Do not use normal START or RESUME for manual driving.
+
+1. Begin while the operator holds a direction control and the selected robot is freshly connected:
+   `{"command":"MANUAL_PREPARE","command_id":"m1"}`
+2. Await matching MANUAL_CHALLENGE, reason READY and nonce. It expires in 2 seconds from issuance.
+3. While the same control remains held, publish:
+   `{"command":"MANUAL_START","command_id":"m2","nonce":"<nonce from m1>","direction":"FORWARD","duty":15}`
+   Other direction identifiers are BACKWARD, LEFT and RIGHT, subject to configuration. Duty is an integer percentage, not measured speed. The reply is MANUAL_ACCEPTED, reason BOUNDED_LEASE, with a **new** single-use nonce. On rejection, MANUAL_REJECTED.
+4. For continued movement, wait for the matching MANUAL_ACCEPTED reply and use its next token:
+   `{"command":"MANUAL_RENEW","command_id":"m3","nonce":"<nonce from m2>","direction":"FORWARD","duty":15}`
+   Only an identical unexpired lease can be extended. Repeat only while actively held, with at most one transaction in flight (target renewal about every 150–250 ms if broker latency permits). Duplicate, wrong, expired or changed-duty renewals are rejected and a live manual lease is cancelled. Stop immediately on rejection, stale/missing acknowledgement, disconnect, release/cancel, app background, screen lock or unsafe status. A delayed in-flight valid renewal may extend a lease before release is observed; never use the protocol as an emergency-stop circuit. If broker round trips cannot meet the lease deadline, leave manual disabled rather than relaxing safeguards without testing.
+5. STOP cancels the token and active lease: `{"command":"STOP","command_id":"stop-1"}`. Never queue movement or replay it after reconnect. On direction/speed change first stop, await disabled outputs and cooldown, and obtain a fresh challenge. No active PWM reversal. A local stop/fault/lift transition increments the actuator epoch; a prior prepared token cannot rearm after that transition. A lost MQTT session cancels leases as before. The local expiration still limits output if the session is stuck, provided actuator polling continues.
+
+Nominal dead-man expiration is 750 ms from the last admitted start/renewal plus actuator polling/scheduling latency. It does not guarantee physical standstill or bound motion if the actuator task hangs. Keep the operator and physical cutoff present.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Prepared: MANUAL_PREPARE + ready
+    Prepared --> Driving: matching token + valid direction/duty
+    Prepared --> Idle: expiry / STOP / interlock / rejection
+    Driving --> Driving: identical live lease + next token
+    Driving --> Idle: lease expiry / STOP / disconnect / guard / invalid renewal
+```
+
+The mailbox independently expires the lease; a session-local stale token may remain in memory until next input, but cannot restart an expired lease. Each manual command gets a correlated application event; MQTT PUBACK alone is insufficient. An event may be lost; never auto-rearm. For safety, duplicate commands may terminate a manual lease instead of preserving motion.
+
+### Operator pause
+
+Existing CLEAN_PREPARE / CLEAN_TEST and CLEAN_RESUME_PREPARE / CLEAN_RESUME challenge flows remain. For a supervised active navigation session send:
+`{"command":"CLEAN_PAUSE","command_id":"pause-1"}`
+The event is CLEAN_PAUSE_ACCEPTED with OPERATOR_PAUSE or CLEAN_REJECTED. Firmware cancels output and preserves the trial deadline. Status is PAUSED / OPERATOR_PAUSE. Firmware wheel-contact auto-resume does not override a deliberate pause. After physical clearance and fresh valid inputs, use the existing resume challenge; acceptance restarts a fresh sweep, retains turn parity and the original 60-second deadline (includes pauses). STOP cancels the session completely. Normal timestamp-gated START, PAUSE and RESUME remain unchanged.
+
+### Remote diagnostics and capabilities
+
+/availability remains {"online":true/false}, retained QoS1. /status is retained QoS1; /telemetry is non-retained QoS0, normal periods unchanged (status accelerated when moving). /event is non-retained QoS1. Status now adds uptime_ms (monotonic from boot), capabilities, actuator.manual_active/manual_enabled and nullable commanded_left/commanded_right/commanded_blower. Commands are signed electrical duties after configured polarity, not wheel velocity or actual motor feedback. MANUAL and MANUAL_DRIVE appear while the dedicated lease is active. OPERATOR_PAUSE is a distinct reason.
+
+capabilities contains protocol_revision=2, supervised_cleaning, operator_pause, manual_drive, manual_reverse, manual_turns, manual_max_duty, manual_lease_ms, manual_ready, cleaning_ready, resume_ready, bench_tests, sensor_health, relative_heading and position_odometry=false. Enable flags indicate compiled configuration, not physical validation; readiness is a snapshot only. Do not act on retained status alone. Confirm fresh status and use the actual command handshake. The app should recognize additional enum values and unknown fields.
+
+Telemetry retains yaw_deg, accel_mps2, gyro_dps, distance_mm, battery_v, temperature_c, pressure_hpa, device_id and state. It adds uptime_ms, heading_valid and sensor_health containing distance/imu/barometer/battery; each has state (WAITING, OK, NO_READING, STALE or FAULT) and age_ms (null before first publication). Sample age is age of latest publication, not a clock synchronized to the phone. Status and readings are snapshots and may be a sampling tick apart. Error strings and I2C scan detail remain available in the existing local setup diagnostics rather than expanding MQTT payload with escaped strings. The MQTT fixed serialization buffer changes from 1024 to 2048 bytes; verify RAM/stack under TLS, OTA and sensor load. No new topic ACL required.
+
+MPU6050 only provides relative integrated heading (degrees, [-180,180), Z-axis convention) and acceleration/gyro data. It drifts; missing integration intervals invalidate heading. No encoder is installed. Position_odometry=false is explicit; do not estimate X/Y, distance traveled, speed or a map by double-integrating acceleration or assuming PWM equals velocity. Reset chart history on robot boot (uptime decreases) and break history on reconnect or invalid heading. No fake odometry endpoint.
+
+### Build and validation checklist
+
+Host: `cargo +stable test --lib --target x86_64-unknown-linux-gnu` (adapt host triple). New tests cover direction limits/restrictions and unchanged, unexpired lease renewal. Embedded: `cargo fmt --check`, `cargo clippy`, `cargo check`, `cargo build --release` with the existing ESP toolchain. Run actual broker tests for fresh challenge, token rotation, wrong/duplicate/expired nonce, altered duty, STOP between PREPARE and START, local interlock before START and during renewal, lost network, lost ACK, cooldown, OTA interactions and setup isolation. Confirm manual/cleaning mutual exclusion and that deliberate pause never auto-resumes. Measure memory, polling/stop latency under TLS load, physical stopping distance and motor/fan current under supervised test conditions before enabling. Verify unknown/stale/null data in the app and absence of fake position. No Rust compiler or target toolchain was available during patch authoring, and no hardware was flashed or tested. Apply-check only is not compilation.
+
+If using OTA, incremented package version 0.1.13 must be greater than installed version; follow existing signed release procedure only after tests. Do not deploy automatically. No new third-party dependency was added.

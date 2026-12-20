@@ -12,3 +12,4 @@ pub mod wifi_credentials;
 pub mod wifi_scan;
 pub mod coverage;
 pub mod lift_fsm;
+pub mod drive_fsm;

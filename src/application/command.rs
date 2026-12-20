@@ -37,6 +37,8 @@ pub enum Reason {
     StopRequest,
     SupervisedTest,
     PickupInterlock,
+    OperatorPause,
+    ManualDrive,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -212,3 +212,29 @@ pub fn diagnostics() -> Diagnostics {
         i2c_found: I2C_FOUND.lock(|cell| cell.borrow().clone()),
     }
 }
+
+/// Compact MQTT metadata. Raw error text remains available in setup diagnostics;
+/// this bounded index avoids sending arbitrary escaped strings over MQTT.
+#[derive(Serialize)]
+pub struct RemoteSampleStatus {
+    state: &'static str,
+    age_ms: Option<u64>,
+}
+impl From<SampleStatus> for RemoteSampleStatus {
+    fn from(v: SampleStatus) -> Self { Self { state: v.state, age_ms: v.age_ms } }
+}
+#[derive(Serialize)]
+pub struct RemoteHealth {
+    distance: RemoteSampleStatus,
+    imu: RemoteSampleStatus,
+    barometer: RemoteSampleStatus,
+    battery: RemoteSampleStatus,
+}
+pub fn remote_health() -> RemoteHealth {
+    RemoteHealth {
+        distance: DISTANCE.diagnostic(u64::from(cfg::DISTANCE_PERIOD_MS) * 3, Sensor::Distance).into(),
+        imu: IMU.diagnostic(cfg::IMU_PERIOD_MS * 5, Sensor::Imu).into(),
+        barometer: BAROMETER.diagnostic(cfg::BAROMETER_PERIOD_MS * 3, Sensor::Barometer).into(),
+        battery: BATTERY.diagnostic(cfg::BATTERY_PERIOD_MS * 3, Sensor::Battery).into(),
+    }
+}

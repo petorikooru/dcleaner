@@ -4,3 +4,4 @@ pub mod motor_driver;
 pub mod blower;
 pub mod control;
 pub mod manual;
+pub mod drive;

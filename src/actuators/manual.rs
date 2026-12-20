@@ -15,6 +15,8 @@ struct Wire<'a> {
     right: Option<i8>,
     blower: Option<bool>,
     duration_ms: Option<u16>,
+    direction: Option<&'a str>,
+    duty: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -31,15 +33,17 @@ enum Kind { Bench, Clean, Resume }
 pub struct Controller {
     challenge: Option<(String<32>, Instant, Kind)>,
     blocked: bool,
+    drive: crate::actuators::drive::Session,
 }
 
 impl Controller {
     pub const fn new() -> Self {
-        Self { challenge: None, blocked: false }
+        Self { challenge: None, blocked: false, drive: crate::actuators::drive::Session::new() }
     }
 
     pub fn stop(&mut self) {
         self.challenge = None;
+        self.drive.clear();
         crate::navigation::stop();
         control::stop();
     }
@@ -52,12 +56,43 @@ impl Controller {
 
     pub fn handle(&mut self, bytes: &[u8]) -> Option<Reply> {
         let (cmd, used) = serde_json_core::from_slice::<Wire<'_>>(bytes).ok()?;
+        if matches!(cmd.command, "MANUAL_PREPARE" | "MANUAL_START" | "MANUAL_RENEW" | "CLEAN_PAUSE") {
+            let pause = cmd.command == "CLEAN_PAUSE";
+            let mut reply = Reply { event: if pause { "CLEAN_REJECTED" } else { "MANUAL_REJECTED" },
+                command_id: String::new(), reason: "INVALID_COMMAND", nonce: None };
+            if bytes.len() > 512 || !valid_id(cmd.command_id)
+                || bytes[used..].iter().any(|b| !b.is_ascii_whitespace()) { return Some(reply); }
+            if reply.command_id.push_str(cmd.command_id).is_err() { return Some(reply); }
+            if self.blocked { reply.reason = "OTA_BLOCKED"; return Some(reply); }
+            self.challenge = None;
+            if pause {
+                self.drive.clear();
+                if crate::navigation::operator_pause() {
+                    reply.event = "CLEAN_PAUSE_ACCEPTED";
+                    reply.reason = "OPERATOR_PAUSE";
+                } else { reply.reason = "NO_ACTIVE_CLEANING"; }
+                return Some(reply);
+            }
+            let token = match cmd.command {
+                "MANUAL_PREPARE" => self.drive.prepare(),
+                "MANUAL_START" | "MANUAL_RENEW" => self.drive.step(cmd.command == "MANUAL_RENEW",
+                    cmd.nonce, cmd.direction, cmd.duty),
+                _ => None,
+            };
+            if let Some(token) = token {
+                reply.event = if cmd.command == "MANUAL_PREPARE" { "MANUAL_CHALLENGE" } else { "MANUAL_ACCEPTED" };
+                reply.reason = if cmd.command == "MANUAL_PREPARE" { "READY" } else { "BOUNDED_LEASE" };
+                reply.nonce = Some(token);
+            } else { reply.reason = "DISABLED_BUSY_UNSAFE_OR_EXPIRED"; }
+            return Some(reply);
+        }
         let kind = match cmd.command {
             "ACTUATOR_PREPARE" | "ACTUATOR_TEST" => Kind::Bench,
             "CLEAN_PREPARE" | "CLEAN_TEST" => Kind::Clean,
             "CLEAN_RESUME_PREPARE" | "CLEAN_RESUME" => Kind::Resume,
             _ => return None,
         };
+        self.drive.clear();
         let cleaning = kind != Kind::Bench;
         let mut reply = Reply { event: if cleaning { "CLEAN_REJECTED" } else { "ACTUATOR_REJECTED" }, command_id: String::new(),
             reason: "INVALID_COMMAND", nonce: None };
@@ -91,9 +126,10 @@ impl Controller {
                 issued_kind == kind && cmd.nonce == Some(nonce.as_str()) && Instant::now() < deadline);
             if !valid { reply.reason = "INVALID_OR_EXPIRED_CHALLENGE"; }
             else if kind == Kind::Resume {
+                let operator_paused = crate::navigation::operator_paused();
                 if crate::navigation::resume() {
                     reply.event = "CLEAN_RESUME_ACCEPTED";
-                    reply.reason = "RESTART_AFTER_PICKUP";
+                    reply.reason = if operator_paused { "RESTART_AFTER_OPERATOR_PAUSE" } else { "RESTART_AFTER_PICKUP" };
                 } else { reply.reason = "RESUME_NOT_READY"; }
             }
             else if kind == Kind::Clean {

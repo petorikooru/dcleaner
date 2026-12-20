@@ -9,6 +9,7 @@ use crate::{actuators::control, config::navigation as cfg};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 static PAUSED: AtomicBool = AtomicBool::new(false);
+static OPERATOR_PAUSED: AtomicBool = AtomicBool::new(false);
 static RESUME_REQUEST: AtomicBool = AtomicBool::new(false);
 static TASK_RUNNING: AtomicBool = AtomicBool::new(false);
 static RUN_ID: AtomicU32 = AtomicU32::new(0);
@@ -30,6 +31,16 @@ fn report(state: &'static str, reason: &'static str) {
 }
 pub fn active() -> bool { REQUESTED.load(Ordering::Acquire) }
 pub fn paused() -> bool { active() && PAUSED.load(Ordering::Acquire) }
+pub fn operator_paused() -> bool { paused() && OPERATOR_PAUSED.load(Ordering::Acquire) }
+
+/// A deliberate pause never auto-resumes through the wheel-contact policy.
+pub fn operator_pause() -> bool {
+    if !active() { return false; }
+    OPERATOR_PAUSED.store(true, Ordering::Release);
+    RESUME_REQUEST.store(false, Ordering::Release);
+    pause("OPERATOR_PAUSE");
+    true
+}
 
 fn pause(reason: &'static str) {
     if !PAUSED.swap(true, Ordering::AcqRel) {
@@ -89,6 +100,7 @@ pub fn ready() -> bool {
 pub fn start() -> bool {
     if !ready() { return false; }
     PAUSED.store(false, Ordering::Release);
+    OPERATOR_PAUSED.store(false, Ordering::Release);
     RESUME_REQUEST.store(false, Ordering::Release);
     report("STARTING", "SUPERVISED_TEST");
     RUN_ID.fetch_add(1, Ordering::AcqRel);
@@ -98,6 +110,7 @@ pub fn start() -> bool {
 pub fn stop() {
     if REQUESTED.swap(false, Ordering::AcqRel) {
         PAUSED.store(false, Ordering::Release);
+        OPERATOR_PAUSED.store(false, Ordering::Release);
         RESUME_REQUEST.store(false, Ordering::Release);
         control::stop();
         report("STOPPED", "STOP_REQUEST");
@@ -106,6 +119,7 @@ pub fn stop() {
 fn finish(state: &'static str, reason: &'static str) {
     REQUESTED.store(false, Ordering::Release);
     PAUSED.store(false, Ordering::Release);
+    OPERATOR_PAUSED.store(false, Ordering::Release);
     RESUME_REQUEST.store(false, Ordering::Release);
     control::stop();
     report(state, reason);
@@ -147,7 +161,7 @@ pub async fn run() {
             driving = false;
         } else if paused() {
             let lift = crate::lift::snapshot();
-            let auto = lift.auto_resume && lift.contacts_grounded == Some(true);
+            let auto = !operator_paused() && lift.auto_resume && lift.contacts_grounded == Some(true);
             if resume_ready() && (RESUME_REQUEST.swap(false, Ordering::AcqRel) || auto) {
                 if let Some(yaw) = crate::sensors::snapshot().yaw_deg.filter(|v| v.is_finite()) {
                     let now = Instant::now().as_millis();
@@ -155,10 +169,14 @@ pub async fn run() {
                     else { planner = Some(Planner::new(planner_config(), now, yaw)); }
                     control::stop();
                     PAUSED.store(false, Ordering::Release);
-                    report("SETTLE", "RESTART_AFTER_PICKUP");
+                    OPERATOR_PAUSED.store(false, Ordering::Release);
+                    driving = false;
+                    report("SETTLE", "RESTART_AFTER_PAUSE");
                 }
             } else {
-                pause("WAITING_FOR_RESUME");
+                if !operator_paused() { pause("WAITING_FOR_RESUME"); }
+                // A deliberate pause stopped the lease outside the planner.
+                driving = false;
             }
         } else {
             let sample = crate::sensors::snapshot();
