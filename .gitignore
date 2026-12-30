@@ -1,0 +1,47 @@
+# Rust
+/target/
+**/*.rs.bk
+# Secrets: credentials, keys, certificates
+.env
+.env.*
+!.env.example
+!.env.ota.example
+*.pem
+*.key
+*.der
+/certs/
+
+# Firmware images and OTA archive
+/firmware.bin
+/.firmware-*
+/.ota-artifacts/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ota-venv/
+
+# CAD export output (default --output dir); hardware/3d/complete/ stays tracked
+exports/
+
+# KiCad
+*-backups/
+*.kicad_prl
+fp-info-cache
+*.lck
+~*
+_autosave-*
+*-save.pro
+*-save.kicad_pcb
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Others
+patch/
