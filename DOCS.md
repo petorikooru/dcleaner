@@ -135,7 +135,7 @@ cargo +stable test --lib --target x86_64-unknown-linux-gnu
 If the Cargo stable invocation rejects the project build-std setting,
 run the host-only pure module directly:
 ```sh
-rustc +stable --edition=2021 --test src/led_fsm.rs -o led_fsm_test
+rustc +stable --edition=2021 --test src/fsm/led_fsm.rs -o led_fsm_test
 ./led_fsm_test
 ```
 Generate and commit Cargo.lock after the first successful dependency
@@ -404,7 +404,7 @@ All OTA messages use QoS 1, retain false. The deployer subscribes to
 containing the actual device topic, ID, challenge, signer UTC timestamp,
 numeric version, image size, and SHA-256. Send it as OTA_UPDATE on /cmd
 within 30 monotonic seconds. The signature covers the exact UTF-8
-newline-separated fields in scripts/ota_deploy.py and src/ota_protocol.rs.
+newline-separated fields in scripts/ota_deploy.py and src/domain/ota_protocol.rs.
 The authenticated challenge bounds freshness without a separate trusted UTC
 clock: the signer attests its current timestamp. It does not independently
 verify Unix time against NTP. Other timestamp-gated commands still fail closed.
@@ -1166,7 +1166,7 @@ Based on uploaded commit 7f705488f490350ea9ca56dd772b1b6ba63e4b4a. No dependency
 
 ### Manual floor mode (supervised; disabled by default)
 
-The new dedicated mode uses a session-local challenge controller (`src/actuators/drive.rs`), a host-testable direction/renewal policy (`src/drive_fsm.rs`) and the existing actuator mailbox and tasks. The network never writes GPIO. The only new control policy is a separate manual lease owner. Bench tests, navigation, setup, faults and OTA retain their existing controls. The pre-existing setup-AP bench test has its own special admission behavior; this patch does not extend that exemption to remote control.
+The new dedicated mode uses a session-local challenge controller (`src/actuators/drive.rs`), a host-testable direction/renewal policy (`src/fsm/drive_fsm.rs`) and the existing actuator mailbox and tasks. The network never writes GPIO. The only new control policy is a separate manual lease owner. Bench tests, navigation, setup, faults and OTA retain their existing controls. The pre-existing setup-AP bench test has its own special admission behavior; this patch does not extend that exemption to remote control.
 
 Configuration in `src/config/drive.rs`: ENABLED=false, MAX_DUTY=20, LEASE_MS=750, CHALLENGE_MS=2000, MIN_RANGE_MM=250. Values are preliminary engineering limits, not proven safe stopping distances or current ratings. The baseline bench configuration is separate (100%, 5000 ms maximum); do not use it as floor-drive permission. Verify power/current limits, correct wheel polarity, real stopping distance, IMU orientation, range sampling and independent physical cutoff before enabling. Physical hardware watchdog and redundant safety sensing are still required; this is not a safety-rated robot.
 
@@ -1220,3 +1220,16 @@ MPU6050 only provides relative integrated heading (degrees, [-180,180), Z-axis c
 Host: `cargo +stable test --lib --target x86_64-unknown-linux-gnu` (adapt host triple). New tests cover direction limits/restrictions and unchanged, unexpired lease renewal. Embedded: `cargo fmt --check`, `cargo clippy`, `cargo check`, `cargo build --release` with the existing ESP toolchain. Run actual broker tests for fresh challenge, token rotation, wrong/duplicate/expired nonce, altered duty, STOP between PREPARE and START, local interlock before START and during renewal, lost network, lost ACK, cooldown, OTA interactions and setup isolation. Confirm manual/cleaning mutual exclusion and that deliberate pause never auto-resumes. Measure memory, polling/stop latency under TLS load, physical stopping distance and motor/fan current under supervised test conditions before enabling. Verify unknown/stale/null data in the app and absence of fake position. No Rust compiler or target toolchain was available during patch authoring, and no hardware was flashed or tested. Apply-check only is not compilation.
 
 If using OTA, incremented package version 0.1.13 must be greater than installed version; follow existing signed release procedure only after tests. Do not deploy automatically. No new third-party dependency was added.
+
+## Firmware source map and scheduling
+
+Cargo builds the embedded binary from `src/main.rs` and the host-testable
+library from `src/mod.rs`. Pure state machines live in `src/fsm/`. The
+`src/domain/` modules handle planning, sensor maths, Wi-Fi records, scan
+data and OTA formats. Existing library imports remain available via
+re-exports. Hardware tasks stay under their component directories, including
+`src/navigation/mod.rs` and `src/lift/mod.rs`.
+
+- [Task timing and measurement](docs/TIMING.md)
+- [RTOS and Embassy synchronization](docs/RTOS.md)
+- [Uno wiring and sensor selection](UNO.md)
