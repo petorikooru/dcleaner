@@ -1,99 +1,70 @@
-//! DRV8833 owns four hardware LEDC PWM channels and sleep/fault GPIOs.
-//! Faults latch until reset. A new lease requires both motors to be off.
-use embassy_time::Timer;
-use esp_hal::{
-    gpio::{AnyPin, DriveMode, Input, Output},
-    ledc::{channel::{self, ChannelIFace}, timer::{self, TimerIFace}, Ledc, LowSpeed, LSGlobalClkSource},
-    peripherals::LEDC, time::Rate,
-};
-use dcleaning::actuator_fsm::{duty_pair, transition, Event, State};
-use crate::{actuators::control, config::actuators as cfg};
+//! Dedicated I2C1 controller. Only the Uno owns the wheel outputs.
+use crate::{actuators::control, config::{actuators as cfg, hardware::{MotorSda, MotorScl}}};
+use dcleaning::actuator_fsm::State;
+use embassy_time::{with_timeout, Duration, Instant, Timer};
+use esp_hal::{i2c::master::{BusTimeout, Config, I2c}, peripherals::I2C1, time::Rate};
 
-#[embassy_executor::task]
-pub async fn run(
-    peripheral: LEDC<'static>, ain1: AnyPin<'static>, ain2: AnyPin<'static>,
-    bin1: AnyPin<'static>, bin2: AnyPin<'static>,
-    mut sleep: Output<'static>, fault: Input<'static>,
-) {
-    sleep.set_low();
-    let mut ledc = Ledc::new(peripheral);
-    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
-    let mut pwm_timer = ledc.timer::<LowSpeed>(timer::Number::Timer0);
-    if pwm_timer.configure(timer::config::Config {
-        duty: timer::config::Duty::Duty10Bit,
-        clock_source: timer::LSClockSource::APBClk,
-        frequency: Rate::from_hz(cfg::PWM_HZ),
-    }).is_err() {
-        control::status(true, State::Fault);
-        hold_disabled(&mut sleep).await;
-    }
-    let mut a1 = ledc.channel(channel::Number::Channel0, ain1);
-    let mut a2 = ledc.channel(channel::Number::Channel1, ain2);
-    let mut b1 = ledc.channel(channel::Number::Channel2, bin1);
-    let mut b2 = ledc.channel(channel::Number::Channel3, bin2);
-    let channels = [&mut a1, &mut a2, &mut b1, &mut b2];
-    for ch in channels {
-        if ch.configure(channel::config::Config {
-            timer: &pwm_timer, duty_pct: 0, drive_mode: DriveMode::PushPull,
-        }).is_err() {
-            control::status(true, State::Fault);
-            hold_disabled(&mut sleep).await;
+fn crc(bytes: &[u8]) -> u8 {
+    let mut value = 0u8;
+    for byte in bytes {
+        value ^= *byte;
+        for _ in 0..8 {
+            value = if value & 128 != 0 { (value << 1) ^ 7 } else { value << 1 };
         }
     }
-    let channels = [&a1, &a2, &b1, &b2];
-    let mut state = transition(State::Starting, Event::Initialized).unwrap_or(State::Fault);
-    control::status(true, state);
-    loop {
-        let requested = control::current().filter(|l| l.left != 0 || l.right != 0);
-        match (state, requested) {
-            (State::Idle, Some(lease)) => {
-                // nSLEEP stays low while configuring duty. No reversal while active.
-                let a = duty_pair(lease.left, cfg::MAX_DUTY_PERCENT);
-                let b = duty_pair(lease.right, cfg::MAX_DUTY_PERCENT);
-                if let (Some((a1, a2)), Some((b1, b2))) = (a, b) {
-                    if channels.iter().zip([a1, a2, b1, b2])
-                        .all(|(ch, duty)| ch.set_duty(duty).is_ok()) {
-                        if control::current().is_some() {
-                            state = transition(state, Event::Start).unwrap_or(State::Fault);
-                            control::status(true, state);
-                            sleep.set_high();
-                            // TI requires wake-up delay before checking fault.
-                            Timer::after_millis(cfg::WAKE_MS).await;
-                            if fault.is_low() { state = State::Fault; }
-                            else if control::current().is_none() {
-                                state = transition(state, Event::Stop).unwrap_or(State::Fault);
-                            }
-                        }
-                    } else { state = State::Fault; }
-                } else { state = State::Fault; }
-            }
-            (State::Active, _) if fault.is_low() => state = State::Fault,
-            (State::Active, None) => {
-                sleep.set_low();
-                state = transition(state, Event::Stop).unwrap_or(State::Fault);
-            }
-            _ => {}
-        }
-        if state != State::Active {
-            sleep.set_low();
-            for ch in channels {
-                if ch.set_duty(0).is_err() { state = State::Fault; }
-            }
-        }
-        if state == State::Fault {
-            esp_println::println!("DRV8833 fault latched; outputs disabled");
-            control::status(true, state);
-            hold_disabled(&mut sleep).await;
-        }
-        control::status(true, state);
-        Timer::after_millis(cfg::POLL_MS).await;
-    }
+    value
 }
 
-/// Retain GPIO ownership after a latched fault rather than floating nSLEEP.
-async fn hold_disabled(sleep: &mut Output<'static>) -> ! {
-    sleep.set_low();
+/// Require a confirmed STOP at boot. Any later link failure revokes the
+/// shared lease and requires a reset. Fault cannot count as confirmed idle.
+#[embassy_executor::task]
+pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
+    let config = Config::default().with_frequency(Rate::from_hz(cfg::MOTOR_BUS_HZ))
+        .with_timeout(BusTimeout::BusCycles(100));
+    let Ok(driver) = I2c::new(port, config) else {
+        control::status(true, State::Fault);
+        esp_println::println!("Motor I2C1 initialization failed");
+        return;
+    };
+    let mut bus = driver.with_sda(sda).with_scl(scl).into_async();
+    let mut seq = 0u8;
+    let mut ready = false;
     loop {
-        Timer::after_secs(1).await;
+        let mut frame = [0xD3, seq, 0, 0, 0, 0];
+        if ready {
+            if let Some(l) = control::current() {
+                let now = Instant::now().as_millis();
+                let ttl = l.expires.as_millis().saturating_sub(now + cfg::LINK_TIMEOUT_MS + 1)
+                    .min(cfg::REMOTE_LEASE_MS);
+                if ttl > 0 && (l.left != 0 || l.right != 0) {
+                    frame[2] = l.left as u8;
+                    frame[3] = l.right as u8;
+                    frame[4] = ttl as u8;
+                    control::status(true, State::Active);
+                }
+            }
+        }
+        frame[5] = crc(&frame[..5]);
+        let mut reply = [0u8; 6];
+        let result = with_timeout(Duration::from_millis(cfg::LINK_TIMEOUT_MS),
+            bus.write_read_async(cfg::UNO_ADDRESS, &frame, &mut reply)).await;
+        if !matches!(result, Ok(Ok(()))) || reply != frame {
+            control::status(true, State::Fault);
+            esp_println::println!("Motor link fault: check Uno and reset ESP");
+            // No further motion refreshes. Try an immediate STOP too.
+            let mut stop = [0xD3, seq.wrapping_add(1), 0, 0, 0, 0];
+            stop[5] = crc(&stop[..5]);
+            if !matches!(with_timeout(Duration::from_millis(cfg::LINK_TIMEOUT_MS),
+                bus.write_async(cfg::UNO_ADDRESS, &stop)).await, Ok(Ok(()))) {
+                esp_println::println!("STOP delivery failed; relying on Uno timeout");
+            }
+            return;
+        }
+        if frame[4] == 0 {
+            control::status(true, State::Idle);
+        }
+        ready = true;
+        seq = seq.wrapping_add(1);
+        Timer::after_millis(cfg::POLL_MS).await;
     }
 }

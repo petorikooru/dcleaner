@@ -2,7 +2,7 @@
 //! below to change GPIO assignments. Duplicate pins fail at compile time.
 use embassy_executor::Spawner;
 use esp_hal::{
-    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pin, Pull},
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     peripherals::{Peripherals, WIFI},
     rmt::{Channel, Error, Rmt, Tx, TxChannelConfig, TxChannelCreator},
     time::Rate,
@@ -18,19 +18,18 @@ pub struct Board {
 
 macro_rules! board_pins {
     (sda: $sda:ident, scl: $scl:ident, battery: $battery:ident, led: $led:ident,
-        ain1: $ain1:ident, ain2: $ain2:ident, bin1: $bin1:ident, bin2: $bin2:ident,
-        sleep: $sleep:ident, fault: $fault:ident, blower: $blower:ident,
+        motor_sda: $msda:ident, motor_scl: $mscl:ident, blower: $blower:ident,
         wheel_left: $wheel_left:ident, wheel_right: $wheel_right:ident) => {
         pub type SdaPin = esp_hal::peripherals::$sda<'static>;
         pub type SclPin = esp_hal::peripherals::$scl<'static>;
+        pub type MotorSda = esp_hal::peripherals::$msda<'static>;
+        pub type MotorScl = esp_hal::peripherals::$mscl<'static>;
         pub type BatteryPin = esp_hal::peripherals::$battery<'static>;
 
         /// Runtime owns TIMG0 timer 0; LED owns RMT0; sensors share I2C0 and
         /// battery owns ADC1. Remaining network and OTA resources are returned.
         pub fn initialize(p: Peripherals, spawner: Spawner) -> Result<Board, Error> {
-            let sleep = Output::new(p.$sleep, Level::Low, OutputConfig::default());
             let blower = Output::new(p.$blower, Level::Low, OutputConfig::default());
-            let fault = Input::new(p.$fault, InputConfig::default().with_pull(Pull::Up));
             let timers = TimerGroup::new(p.TIMG0);
             esp_rtos::start(timers.timer0);
             let rmt = Rmt::new(p.RMT, Rate::from_mhz(80))?.into_async();
@@ -40,8 +39,7 @@ macro_rules! board_pins {
                 .with_idle_output_level(Level::Low);
             let led = rmt.channel0.configure_tx(p.$led, config)?;
             if let Err(error) = spawner.spawn(crate::actuators::motor_driver::run(
-                p.LEDC, p.$ain1.degrade(), p.$ain2.degrade(), p.$bin1.degrade(),
-                p.$bin2.degrade(), sleep, fault,
+                p.I2C1, p.$msda, p.$mscl,
             )) {
                 esp_println::println!("Motor task spawn failed: {:?}", error);
             }
@@ -70,8 +68,7 @@ board_pins!(
     scl: GPIO13,
     battery: GPIO4,
     led: GPIO48,
-    ain1: GPIO38, ain2: GPIO45,
-    bin1: GPIO47, bin2: GPIO21,
-    sleep: GPIO39, fault: GPIO40, blower: GPIO5,
+    // GPIO45 is a strap. See UNO.md before wiring any pull-up.
+    motor_sda: GPIO21, motor_scl: GPIO38, blower: GPIO5,
     wheel_left: GPIO6, wheel_right: GPIO7
 );

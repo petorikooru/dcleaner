@@ -49,7 +49,7 @@ pub fn stop() {
 pub fn outputs_disabled() -> bool {
     CONTROL.lock(|cell| {
         let c = cell.borrow();
-        c.lease.is_none() && matches!(c.motor, State::Idle | State::Fault)
+        c.lease.is_none() && c.motor == State::Idle
             && matches!(c.blower, State::Idle | State::Fault)
     })
 }
