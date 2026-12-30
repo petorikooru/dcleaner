@@ -22,7 +22,7 @@ static BUS: StaticCell<bus::Bus> = StaticCell::new();
 pub(crate) enum Sensor { Distance = 0, Imu = 1, Barometer = 2, Battery = 3 }
 impl Sensor {
     fn name(self) -> &'static str {
-        match self { Self::Distance => "VL53L1X", Self::Imu => "MPU6050",
+        match self { Self::Distance => if cfg::sonar() { "HC-SR04" } else { "VL53L1X" }, Self::Imu => "MPU6050",
             Self::Barometer => "BMP280", Self::Battery => "Battery" }
     }
 }
@@ -89,6 +89,10 @@ impl<T: Copy> Latest<T> {
     }
     /// Diagnostics observe metadata only; sensor tasks retain peripheral ownership.
     fn diagnostic(&self, max_age_ms: u64, sensor: Sensor) -> SampleStatus {
+        if matches!(sensor, Sensor::Imu) && !cfg::imu()
+            || matches!(sensor, Sensor::Barometer) && !cfg::bmp() {
+            return SampleStatus { state: "DISABLED", age_ms: None, error: None };
+        }
         let status = self.0.lock(|cell| match *cell.borrow() {
             None => SampleStatus { state: "WAITING", age_ms: None, error: None },
             Some((at, value, valid)) => {
@@ -115,6 +119,13 @@ impl<T: Copy> Latest<T> {
     }
 }
 
+/// The Uno invalidates missing echoes. Never treat no echo as a clear path.
+pub fn sonar_sample(mm: u16) {
+    if cfg::sonar() {
+        DISTANCE.set((20..=4000).contains(&mm).then_some(u32::from(mm)));
+    }
+}
+
 static DISTANCE: Latest<u32> = Latest::new();
 static IMU: Latest<(ImuSample, Option<f32>)> = Latest::new();
 static BAROMETER: Latest<(f32, f32)> = Latest::new();
@@ -124,8 +135,8 @@ static BATTERY: Latest<f32> = Latest::new();
 pub fn health() -> SensorHealth {
     let states = [
         DISTANCE.health(u64::from(cfg::DISTANCE_PERIOD_MS) * 3),
-        IMU.health(cfg::IMU_PERIOD_MS * 5),
-        BAROMETER.health(cfg::BAROMETER_PERIOD_MS * 3),
+        if cfg::imu() { IMU.health(cfg::IMU_PERIOD_MS * 5) } else { SensorHealth::Healthy },
+        if cfg::bmp() { BAROMETER.health(cfg::BAROMETER_PERIOD_MS * 3) } else { SensorHealth::Healthy },
         BATTERY.health(cfg::BATTERY_PERIOD_MS * 3),
     ];
     if states.contains(&SensorHealth::Fault) { SensorHealth::Fault }
@@ -165,14 +176,20 @@ pub fn spawn(spawner: Spawner, i2c: I2C0<'static>, sda: crate::config::hardware:
         Ok(driver) => {
             let shared = BUS.init(bus::Bus::new(driver.with_sda(sda).with_scl(scl).into_async()));
             let device = bus::Device(shared);
-            if let Err(e) = spawner.spawn(distance::run(device)) {
-                fail(Sensor::Distance, format_args!("spawn: {:?}", e));
+            if !cfg::sonar() {
+                if let Err(e) = spawner.spawn(distance::run(device)) {
+                    fail(Sensor::Distance, format_args!("spawn: {:?}", e));
+                }
             }
-            if let Err(e) = spawner.spawn(imu::run(device)) {
-                fail(Sensor::Imu, format_args!("spawn: {:?}", e));
+            if cfg::imu() {
+                if let Err(e) = spawner.spawn(imu::run(device)) {
+                    fail(Sensor::Imu, format_args!("spawn: {:?}", e));
+                }
             }
-            if let Err(e) = spawner.spawn(barometer::run(device)) {
-                fail(Sensor::Barometer, format_args!("spawn: {:?}", e));
+            if cfg::bmp() {
+                if let Err(e) = spawner.spawn(barometer::run(device)) {
+                    fail(Sensor::Barometer, format_args!("spawn: {:?}", e));
+                }
             }
         }
         Err(e) => esp_println::println!("Sensor bus init: {:?}", e),

@@ -199,7 +199,7 @@ fn drive_interlocks() -> bool {
     }
     let s = crate::sensors::snapshot();
     s.distance_mm.is_some_and(|v| v >= d::MIN_RANGE_MM.max(n::HARD_STOP_MM))
-        && s.yaw_deg.is_some_and(f32::is_finite)
+        && (!crate::config::sensors::imu() || s.yaw_deg.is_some_and(f32::is_finite))
         && s.battery_v.is_some_and(|v| v.is_finite() && v >= n::MIN_PACK_V)
 }
 

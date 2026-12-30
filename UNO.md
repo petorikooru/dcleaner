@@ -38,3 +38,44 @@ After a fault isolate motor power, fix wiring, restart Uno then ESP.
 Verify with motor power disconnected: initial zero PWM, accepted commands,
 STOP, link removal, reset and expired leases. Then test wheels lifted with
 a cutoff. Timing, motor current and actual stopping require bench validation.
+
+## Selectable front range
+
+Flash the updated Uno sketch first. Connect HC-SR04 VCC to regulated Uno
+5 V, GND to common ground, TRIG to D4 and ECHO to D2 (INT0). Never wire
+the 5 V echo to the ESP. D2/D4 are reserved even in VL mode. The Uno
+triggers every 70 ms, captures both edges by interrupt and cancels a
+missing echo after 30 ms. No pulseIn wait runs inside Wire callbacks.
+
+Motor requests are unchanged. VL mode reads just the six-byte echo.
+HC mode reads ten bytes in one transaction at 0x2A. Bytes 0–5 echo
+the entire accepted frame, 6–7 hold unsigned millimetres little endian,
+8 contains age in ms (255 invalid), 9 is CRC-8 over bytes 0–8 using
+the same polynomial. Invalid range, no echo and age above 150 ms clear
+the reading. CRC failure or bad echo of a command latches motor fault.
+An old Uno cannot supply HC mode. Test unplugged motors first, including
+bad CRC, disconnected echo, a known flat target and the emergency cutoff.
+
+## Setup and operation
+
+Build defaults live in src/config/sensors.rs. The protected setup page
+reads GET /api/sensors and posts bits=0..15 with the existing setup guard.
+Bits 0–3 select HC instead of VL, enable BMP, enable MPU and hide optional
+setup hints. DCW1 byte 9 stores 0x80 plus those bits under the existing
+digest. Zero retains build defaults. An older firmware save can reset it.
+Save hardware first. Rejoin the setup hotspot after reboot and select
+Use previous network or save Wi-Fi. Wi-Fi changes preserve the sensor profile.
+No active pulse is permitted during a profile change.
+
+IMU off suppresses heading and autonomous cleaning. Manual mode still
+requires range, battery and the configured lift policy. This branch ships
+with TEST_DISABLE_IMU_LIFT_INTERLOCK=true and wheel switches off. There is
+no pickup protection in that configuration. Use a contained level test area
+and an independent cutoff. If IMU lift protection is required, keep MPU on.
+Quiet mode only hides help text. Faults and stale data still block motion.
+
+For the separate 0.8.0 Android project with the previous Uno UI patch,
+run git apply /absolute/path/to/companion/manual-no-imu.diff from its root
+and rebuild. The compatibility change allows manual commands only when the
+firmware explicitly reports missing heading capability and a disabled IMU.
+Enabled IMU failures still block driving. No change to the MQTT topic.

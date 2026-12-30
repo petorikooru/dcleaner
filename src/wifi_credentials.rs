@@ -25,6 +25,8 @@ pub struct Record {
     pub confirmed: Option<Credentials>,
     pub pending: Option<Credentials>,
     pub setup: bool,
+    /// None uses build defaults. DCW1 byte 9 was previously zero.
+    pub sensors: Option<u8>,
 }
 
 fn put(out: &mut [u8], value: &Option<Credentials>) {
@@ -51,6 +53,7 @@ impl Record {
         out[..4].copy_from_slice(b"DCW1");
         out[4..8].copy_from_slice(&self.generation.to_le_bytes());
         out[8] = u8::from(self.setup);
+        out[9] = self.sensors.map_or(0, |bits| 0x80 | bits);
         put(&mut out[12..109], &self.confirmed);
         put(&mut out[109..206], &self.pending);
         let hash = Sha256::digest(&out[..224]);
@@ -62,6 +65,11 @@ impl Record {
             || Sha256::digest(&bytes[..224])[..] != bytes[224..] { return None; }
         Some(Self {
             generation: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
+            sensors: match bytes[9] {
+                0 => None,
+                b @ 0x80..=0x8f => Some(b & 15),
+                _ => return None,
+            },
             setup: bytes[8] == 1,
             confirmed: get(&bytes[12..109])?,
             pending: get(&bytes[109..206])?,
@@ -73,9 +81,16 @@ impl Record {
 mod tests {
     use super::*;
     #[test]
+    fn sensor_settings_roundtrip() {
+        for sensors in (0..16).map(Some).chain(core::iter::once(None)) {
+            let r = Record { sensors, ..Record::default() };
+            assert!(Record::decode(&r.encode()) == Some(r));
+        }
+    }
+    #[test]
     fn record_roundtrip_and_torn_write() {
         let record = Record { generation: 42, confirmed: Credentials::new("old", "old-pass"),
-            pending: Credentials::new("new", "new-pass"), setup: false };
+            pending: Credentials::new("new", "new-pass"), setup: false, sensors: Some(9) };
         let mut bytes = record.encode();
         assert!(Record::decode(&bytes) == Some(record));
         bytes[100] ^= 1;

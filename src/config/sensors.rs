@@ -24,3 +24,19 @@ pub const BATTERY_OFFSET_V: f32 = 0.0;
 /// Maximum supported measured ADC voltage at 11 dB attenuation. 4S full
 /// (16.8 V) through 100k/20k is 2.8 V, near the top of the usable range.
 pub const BATTERY_ADC_MAX_MV: u16 = 3_000;
+
+/// Defaults until a profile is saved in the local setup portal.
+pub const USE_HCSR04: bool = false;
+pub const ENABLE_BMP280: bool = true;
+pub const ENABLE_MPU6050: bool = true;
+pub const QUIET_HINTS: bool = false;
+
+use core::sync::atomic::{AtomicU8, Ordering};
+const DEFAULTS: u8 = USE_HCSR04 as u8 | ((ENABLE_BMP280 as u8) << 1)
+    | ((ENABLE_MPU6050 as u8) << 2) | ((QUIET_HINTS as u8) << 3);
+static PROFILE: AtomicU8 = AtomicU8::new(DEFAULTS);
+pub fn initialize(saved: Option<u8>) { PROFILE.store(saved.unwrap_or(DEFAULTS), Ordering::Release); }
+pub fn profile() -> u8 { PROFILE.load(Ordering::Acquire) }
+pub fn sonar() -> bool { profile() & 1 != 0 }
+pub fn bmp() -> bool { profile() & 2 != 0 }
+pub fn imu() -> bool { profile() & 4 != 0 }

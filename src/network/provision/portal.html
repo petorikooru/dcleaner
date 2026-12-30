@@ -315,6 +315,21 @@
         <ul id="networks" class="networks"></ul>
       </section>
 
+      <fieldset id="sensors" disabled>
+        <legend>Hardware</legend>
+        <label for="rangeSource">Front distance</label>
+        <select id="rangeSource">
+          <option value="0">VL53L1X · ESP</option>
+          <option value="1">HC-SR04 · Uno I²C</option>
+        </select>
+        <label class="toggle"><input type="checkbox" id="bmp"> BMP280</label>
+        <label class="toggle"><input type="checkbox" id="imu"> MPU6050</label>
+        <label class="toggle"><input type="checkbox" id="quiet"> Hide setup hints</label>
+        <p id="manualOnly" hidden>IMU off · Manual only. No heading or automatic cleaning.</p>
+        <p>Keep a physical cutoff accessible. Check lift protection before driving.</p>
+        <button type="button" id="saveSensors">Save hardware &amp; restart setup</button>
+      </fieldset>
+      <p id="hardwareStatus" role="status">Loading hardware…</p>
       <form id="setup">
         <label for="ssid">Network name (SSID)</label>
         <input
@@ -367,6 +382,43 @@
   <script>
     "use strict";
 
+    const field = id => document.getElementById(id);
+    const hardware = field("sensors");
+    const hardwareStatus = field("hardwareStatus");
+    function previewHardware() {
+      field("manualOnly").hidden = field("imu").checked;
+      document.querySelectorAll(".note").forEach(el => el.hidden = field("quiet").checked);
+    }
+    hardware.addEventListener("change", previewHardware);
+    async function loadHardware() {
+      try {
+        const r = await fetch("/api/sensors", {headers: {"X-Dcleaner-Setup":"1"}});
+        if (!r.ok) throw Error();
+        const bits = await r.json();
+        field("rangeSource").value = String(bits & 1);
+        field("bmp").checked = !!(bits & 2);
+        field("imu").checked = !!(bits & 4);
+        field("quiet").checked = !!(bits & 8);
+        previewHardware();
+        hardware.disabled = false;
+        hardwareStatus.textContent = "Save hardware before editing Wi-Fi.";
+      } catch { hardwareStatus.textContent = "Hardware unavailable. Reload setup."; }
+    }
+    field("saveSensors").addEventListener("click", async () => {
+      const bits = Number(field("rangeSource").value) | (field("bmp").checked << 1)
+        | (field("imu").checked << 2) | (field("quiet").checked << 3);
+      hardware.disabled = true;
+      hardwareStatus.textContent = "Saving…";
+      try {
+        const r = await post("/api/sensors", "bits=" + bits);
+        if (!r.ok) throw Error(await r.text());
+        hardwareStatus.textContent = "Reconnect to setup Wi-Fi, then select your network.";
+      } catch (e) {
+        hardwareStatus.textContent = e.message || "Reconnect and verify settings.";
+        hardware.disabled = false;
+      }
+    });
+    loadHardware();
     const form = document.getElementById("setup");
     const ssid = document.getElementById("ssid");
     const password = document.getElementById("password");

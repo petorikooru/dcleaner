@@ -97,29 +97,62 @@ async fn request(
         if n == 0 { return Err(()); }
         used += n;
     };
-    let header = core::str::from_utf8(&bytes[..end]).map_err(|_| ())?;
-    let mut lines = header.split("\r\n");
-    let first = lines.next().ok_or(())?;
-    let mut parts = first.split_ascii_whitespace();
-    let method = parts.next().ok_or(())?;
-    let path = parts.next().ok_or(())?;
-    let mut host = false;
-    let mut content = None;
-    let mut form_type = false;
-    let mut guard = false;
-    for line in lines.filter(|s| !s.is_empty()) {
-        let (key, value) = line.split_once(':').ok_or(())?;
-        let value = value.trim();
-        if key.eq_ignore_ascii_case("host") {
-            host = matches!(value, "192.168.4.1" | "192.168.4.1:80" | "dcleaner" | "dcleaner:80");
-        } else if key.eq_ignore_ascii_case("content-length") {
-            if content.is_some() { return Err(()); }
-            content = Some(value.parse::<usize>().map_err(|_| ())?);
-        } else if key.eq_ignore_ascii_case("transfer-encoding") { return Err(()); }
-        else if key.eq_ignore_ascii_case("content-type") { form_type = value == "application/x-www-form-urlencoded;charset=UTF-8" || value == "application/x-www-form-urlencoded"; }
-        else if key.eq_ignore_ascii_case("x-dcleaner-setup") { guard = value == "1"; }
-    }
+
+    let (method, path, host, content, form_type, guard) = {
+        let header = core::str::from_utf8(&bytes[..end]).map_err(|_| ())?;
+        let mut lines = header.split("\r\n");
+        let first = lines.next().ok_or(())?;
+        let mut parts = first.split_ascii_whitespace();
+
+        let method = heapless::String::<8>::try_from(
+            parts.next().ok_or(())?
+        ).map_err(|_| ())?;
+
+        let path = heapless::String::<32>::try_from(
+            parts.next().ok_or(())?
+        ).map_err(|_| ())?;
+
+        let mut host = false;
+        let mut content = None;
+        let mut form_type = false;
+        let mut guard = false;
+
+        for line in lines.filter(|s| !s.is_empty()) {
+            let (key, value) = line.split_once(':').ok_or(())?;
+            let value = value.trim();
+
+            if key.eq_ignore_ascii_case("host") {
+                host = matches!(
+                    value,
+                    "192.168.4.1" | "192.168.4.1:80" |
+                    "dcleaner" | "dcleaner:80"
+                );
+            } else if key.eq_ignore_ascii_case("content-length") {
+                if content.is_some() {
+                    return Err(());
+                }
+                content = Some(value.parse::<usize>().map_err(|_| ())?);
+            } else if key.eq_ignore_ascii_case("transfer-encoding") {
+                return Err(());
+            } else if key.eq_ignore_ascii_case("content-type") {
+                form_type = value == "application/x-www-form-urlencoded;charset=UTF-8"
+                    || value == "application/x-www-form-urlencoded";
+            } else if key.eq_ignore_ascii_case("x-dcleaner-setup") {
+                guard = value == "1";
+            }
+        }
+
+        (method, path, host, content, form_type, guard)
+    };
+
     if method == "GET" {
+        if host && guard && path == "/api/sensors" {
+            use core::fmt::Write;
+            let mut bits = heapless::String::<3>::new();
+            write!(bits, "{}", crate::config::sensors::profile()).map_err(|_| ())?;
+            respond(socket, "200 OK", "application/json", &bits).await?;
+            return Ok(false);
+        }
         if path == "/api/diagnostics" {
             if !host || !guard {
                 respond(socket, "403 Forbidden", "text/plain", "Not allowed").await?;
@@ -162,7 +195,7 @@ async fn request(
         } else { respond(socket,"200 OK","text/html; charset=utf-8",PAGE).await?; }
         return Ok(false);
     }
-    if method != "POST" || !matches!(path, "/api/wifi" | "/api/cancel" | "/api/bench") || !host || !form_type || !guard {
+    if method != "POST" || !matches!(path.as_str(), "/api/wifi" | "/api/cancel" | "/api/bench" | "/api/sensors") || !host || !form_type || !guard {
         respond(socket,"403 Forbidden","text/plain","Not allowed").await?;
         return Ok(false);
     }
@@ -182,7 +215,20 @@ async fn request(
         return Ok(false);
     }
     let mut next = record.clone();
-    if cancel {
+    if path == "/api/sensors" {
+        let Some(bits) = core::str::from_utf8(&bytes[end..end+len]).ok()
+            .and_then(|s| s.strip_prefix("bits="))
+            .and_then(|s| s.parse::<u8>().ok()).filter(|b| *b < 16) else {
+            respond(socket,"400 Bad Request","text/plain","Invalid sensor profile").await?;
+            return Ok(false);
+        };
+        if crate::actuators::control::current().is_some() {
+            respond(socket,"409 Conflict","text/plain","Stop the test first").await?;
+            return Ok(false);
+        }
+        next.sensors = Some(bits);
+        next.setup = true;
+    } else if cancel {
         if len != 0 || next.confirmed.is_none() {
             respond(socket,"400 Bad Request","text/plain","No previous network").await?;
             return Ok(false);
@@ -195,7 +241,7 @@ async fn request(
         };
         next.pending = Some(candidate);
     }
-    next.setup = false;
+    if path != "/api/sensors" { next.setup = false; }
     if !super::save(next).await {
         respond(socket,"503 Service Unavailable","text/plain","Storage unavailable").await?;
         return Ok(false);

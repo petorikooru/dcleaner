@@ -45,10 +45,12 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
             }
         }
         frame[5] = crc(&frame[..5]);
-        let mut reply = [0u8; 6];
+        let sonar = crate::config::sensors::sonar();
+        let mut reply = [0u8; 10];
+        let length = if sonar { 10 } else { 6 };
         let result = with_timeout(Duration::from_millis(cfg::LINK_TIMEOUT_MS),
-            bus.write_read_async(cfg::UNO_ADDRESS, &frame, &mut reply)).await;
-        if !matches!(result, Ok(Ok(()))) || reply != frame {
+            bus.write_read_async(cfg::UNO_ADDRESS, &frame, &mut reply[..length])).await;
+        if !matches!(result, Ok(Ok(()))) || reply[..6] != frame || (sonar && crc(&reply[..9]) != reply[9]) {
             control::status(true, State::Fault);
             esp_println::println!("Motor link fault: check Uno and reset ESP");
             // No further motion refreshes. Try an immediate STOP too.
@@ -59,6 +61,10 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
                 esp_println::println!("STOP delivery failed; relying on Uno timeout");
             }
             return;
+        }
+        if sonar {
+            let mm = u16::from_le_bytes([reply[6], reply[7]]);
+            crate::sensors::sonar_sample(if reply[8] <= 150 { mm } else { 0 });
         }
         if frame[4] == 0 {
             control::status(true, State::Idle);

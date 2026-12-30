@@ -55,8 +55,10 @@ macro_rules! board_pins {
             if let Err(error) = spawner.spawn(crate::lift::run(switches)) {
                 esp_println::println!("Lift monitor spawn failed: {:?}", error);
             }
+            let mut flash = esp_storage::FlashStorage::new(p.FLASH);
+            crate::config::sensors::initialize(crate::network::provision::storage::sensor_profile(&mut flash));
             crate::sensors::spawn(spawner, p.I2C0, p.$sda, p.$scl, p.ADC1, p.$battery);
-            Ok(Board { led, wifi: p.WIFI, flash: esp_storage::FlashStorage::new(p.FLASH) })
+            Ok(Board { led, wifi: p.WIFI, flash })
         }
     };
 }

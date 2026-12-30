@@ -39,6 +39,11 @@ fn latest(flash: &mut FlashStorage<'_>) -> Result<Option<(u32, Record)>, ()> {
     }
     if result.is_none() && unknown { Err(()) } else { Ok(result) }
 }
+pub fn sensor_profile(flash: &mut FlashStorage<'_>) -> Option<u8> {
+    if !valid_layout(flash) { return None; }
+    latest(flash).ok().flatten()?.1.sensors
+}
+
 pub fn save(flash: &mut FlashStorage<'_>, mut record: Record) -> Result<(), ()> {
     if !valid_layout(flash) { return Err(()); }
     let old = latest(flash)?;

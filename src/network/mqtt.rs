@@ -513,13 +513,13 @@ struct Capabilities {
 impl Capabilities {
     fn current() -> Self {
         use crate::config::{actuators as a, drive as d, navigation as n};
-        Self { protocol_revision: 2, remote_reboot: true, supervised_cleaning: n::ENABLED,
+        Self { protocol_revision: 2, remote_reboot: true, supervised_cleaning: n::ENABLED && crate::config::sensors::imu(),
             operator_pause: n::ENABLED, manual_drive: d::ENABLED,
             manual_reverse: d::ENABLED && d::ALLOW_REVERSE,
             manual_turns: d::ENABLED && d::ALLOW_TURNS,
             manual_max_duty: d::MAX_DUTY, manual_lease_ms: d::LEASE_MS,
             bench_tests: a::BENCH_ENABLED, sensor_health: true,
-            relative_heading: true, position_odometry: false, readiness_check: true,
+            relative_heading: crate::config::sensors::imu(), position_odometry: false, readiness_check: true,
             manual_ready: crate::actuators::control::drive_ready(),
             cleaning_ready: crate::navigation::ready(), resume_ready: crate::navigation::resume_ready() }
     }
