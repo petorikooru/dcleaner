@@ -1,8 +1,8 @@
 //! MPU6050 accelerometer/gyro. Relative yaw is gyro-Z integration in the
 //! robot's level frame, not absolute heading.
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Instant, Timer};
 use embedded_hal_async::i2c::I2c;
-use dcleaning::sensor_math::{imu_from_registers, stationary, ImuSample};
+use dcleaning::sensor_math::{imu_from_registers, integrate_yaw, stationary, ImuSample};
 use crate::config::sensors as cfg;
 use super::{bus::Device, fail, scan_bus, Sensor, State, IMU};
 
@@ -74,8 +74,6 @@ pub async fn run(mut bus: Device) {
     let mut addr = 0;
     let mut bias = [0.0;3];
     let mut yaw = 0.0;
-    let mut yaw_valid = true;
-    let mut started = false;
     let mut previous = Instant::now();
     loop {
         state = match state {
@@ -88,6 +86,8 @@ pub async fn run(mut bus: Device) {
                 match result {
                     Ok((address, offsets)) => {
                         addr = address; bias = offsets; previous = Instant::now();
+                        // Heading is relative: a fresh calibration starts a new zero.
+                        yaw = 0.0;
                         esp_println::println!("MPU6050 calibrated at {:#x}", addr);
                         State::Sampling
                     }
@@ -109,20 +109,22 @@ pub async fn run(mut bus: Device) {
                         let dt = now.duration_since(previous);
                         previous = now;
                         for (rate, offset) in sample.gyro_dps.iter_mut().zip(bias) { *rate -= offset; }
-                        if dt > Duration::from_millis(cfg::IMU_PERIOD_MS * 5) { yaw_valid = false; }
-                        if yaw_valid {
-                            yaw += sample.gyro_dps[2] * dt.as_micros() as f32 / 1_000_000.0;
-                            // Wrap the relative angle into [-180, 180).
-                            yaw = (yaw + 180.0) % 360.0;
-                            if yaw < 0.0 { yaw += 360.0; }
-                            yaw -= 180.0;
+                        let max_gap_us = cfg::IMU_PERIOD_MS * 5 * 1_000;
+                        match integrate_yaw(yaw, sample.gyro_dps[2], dt.as_micros(), max_gap_us) {
+                            Some(next) => {
+                                yaw = next;
+                                IMU.set(Some((sample, Some(yaw))));
+                                State::Sampling
+                            }
+                            // Motion during the gap is unknown, so re-zero.
+                            None => {
+                                IMU.set(None);
+                                fail(Sensor::Imu, format_args!("sample gap {} ms: recalibrating", dt.as_millis()));
+                                State::Initializing
+                            }
                         }
-                        IMU.set(Some((sample, yaw_valid.then_some(yaw))));
-                        started = true;
-                        State::Sampling
                     }
                     Err(error) => {
-                        if started { yaw_valid = false; }
                         IMU.set(None);
                         fail(Sensor::Imu, format_args!("read: {:?}", error));
                         State::Recovering

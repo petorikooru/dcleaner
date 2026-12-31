@@ -23,6 +23,19 @@ pub fn stationary(sample: &ImuSample) -> bool {
         && sample.gyro_dps.iter().all(|v| v.abs() < 5.0)
 }
 
+/// Integrate a bias-corrected yaw rate into [-180, 180) degrees. Returns `None`
+/// when the sample gap is too long for the heading to be trusted.
+pub fn integrate_yaw(yaw_deg: f32, rate_dps: f32, dt_us: u64, max_gap_us: u64) -> Option<f32> {
+    if dt_us > max_gap_us {
+        return None;
+    }
+    let mut yaw = (yaw_deg + rate_dps * dt_us as f32 / 1_000_000.0 + 180.0) % 360.0;
+    if yaw < 0.0 {
+        yaw += 360.0;
+    }
+    Some(yaw - 180.0)
+}
+
 pub fn battery_voltage(millivolts: f32, top: u32, bottom: u32, gain: f32, offset: f32) -> Option<f32> {
     if top == 0 || bottom == 0 || !gain.is_finite() || gain <= 0.0
         || !offset.is_finite() || !millivolts.is_finite() || millivolts < 0.0 {
@@ -98,5 +111,28 @@ mod tests {
         let (t,p)=BmpCalibration::from_bytes(b).unwrap().compensate(519888,415148).unwrap();
         assert!((t-25.08).abs()<0.01);
         assert!((p-1006.53).abs()<0.1);
+    }
+}
+
+#[cfg(test)]
+mod yaw_tests {
+    use super::integrate_yaw;
+
+    fn close(value: Option<f32>, expected: f32) -> bool {
+        value.is_some_and(|v| (v - expected).abs() < 0.001)
+    }
+
+    #[test]
+    fn integrates_and_wraps() {
+        assert!(close(integrate_yaw(0.0, 90.0, 20_000, 100_000), 1.8));
+        assert!(close(integrate_yaw(179.0, 100.0, 20_000, 100_000), -179.0));
+        assert!(close(integrate_yaw(-179.0, -100.0, 20_000, 100_000), 179.0));
+    }
+
+    #[test]
+    fn long_gap_is_rejected_and_next_sample_integrates() {
+        assert!(close(integrate_yaw(10.0, 0.0, 100_000, 100_000), 10.0));
+        assert_eq!(integrate_yaw(10.0, 0.0, 100_001, 100_000), None);
+        assert!(close(integrate_yaw(0.0, 50.0, 20_000, 100_000), 1.0));
     }
 }
