@@ -5,6 +5,7 @@ use embassy_sync::blocking_mutex::{raw::CriticalSectionRawMutex, Mutex};
 use embassy_time::{Duration, Instant, Ticker};
 use serde::Serialize;
 use dcleaning::coverage::{Action, Config, Phase, Planner};
+use dcleaning::domain::steering::{MAX_STEER_DUTY, MIN_DUTY};
 use crate::{actuators::control, config::navigation as cfg};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -80,11 +81,11 @@ fn allowed() -> bool {
         && broker_fresh()
 }
 fn valid_config() -> bool {
-    let max = crate::config::actuators::MAX_DUTY_PERCENT;
+    let max = crate::config::actuators::MAX_DUTY_PERCENT.min(MAX_STEER_DUTY);
     matches!(cfg::LEFT_POLARITY, -1 | 1) && matches!(cfg::RIGHT_POLARITY, -1 | 1)
         && (cfg::RIGHT_YAW_SIGN == -1.0 || cfg::RIGHT_YAW_SIGN == 1.0)
-        && cfg::FORWARD_DUTY > 0 && cfg::FORWARD_DUTY as u8 <= max
-        && cfg::TURN_DUTY > 0 && cfg::TURN_DUTY as u8 <= max
+        && cfg::FORWARD_DUTY >= MIN_DUTY as i8 && cfg::FORWARD_DUTY as u8 <= max
+        && cfg::TURN_DUTY >= MIN_DUTY as i8 && cfg::TURN_DUTY as u8 <= max
         && cfg::WALL_MM > cfg::HARD_STOP_MM
         && cfg::SETTLE_MS > crate::config::actuators::BETWEEN_RUNS_MS
         && cfg::LEASE_MS as u64 > cfg::TICK_MS

@@ -1,7 +1,7 @@
 //! MQTT-session-local manual drive token rotation. GPIO remains in motor task.
 use embassy_time::{Duration, Instant};
 use heapless::String;
-use dcleaning::{drive_fsm::Direction, ota_protocol::nonce_hex};
+use dcleaning::{domain::steering::MIN_DUTY, drive_fsm::Direction, ota_protocol::nonce_hex};
 use crate::{actuators::control, config::{drive as cfg, navigation as nav}};
 
 enum State {
@@ -42,7 +42,9 @@ impl Session {
         let previous = core::mem::replace(&mut self.state, State::Idle);
         let result = (|| {
             let direction = Direction::parse(direction?)?;
-            let (l, r) = direction.duties(duty?, cfg::MAX_DUTY, cfg::ALLOW_REVERSE, cfg::ALLOW_TURNS)?;
+            // Raise low requests to the stall limit. Zero is still rejected.
+            let duty = duty.filter(|d| *d > 0)?.max(MIN_DUTY);
+            let (l, r) = direction.duties(duty, cfg::MAX_DUTY, cfg::ALLOW_REVERSE, cfg::ALLOW_TURNS)?;
             if !matches!(nav::LEFT_POLARITY, -1 | 1) || !matches!(nav::RIGHT_POLARITY, -1 | 1) { return None; }
             let duties = (l * nav::LEFT_POLARITY, r * nav::RIGHT_POLARITY);
             let epoch = match previous {

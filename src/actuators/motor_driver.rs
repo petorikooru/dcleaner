@@ -1,6 +1,6 @@
 //! Dedicated I2C1 controller. Only the Uno owns the wheel outputs.
 use crate::{actuators::control, config::{actuators as cfg, hardware::{MotorSda, MotorScl}}};
-use dcleaning::actuator_fsm::State;
+use dcleaning::{actuator_fsm::State, domain::steering::MAX_STEER_DUTY};
 use embassy_time::{with_timeout, Duration, Instant, Timer};
 use esp_hal::{i2c::master::{BusTimeout, Config, I2c}, peripherals::I2C1, time::Rate};
 
@@ -41,7 +41,8 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
                 let ttl = l.expires.as_millis().saturating_sub(now + cfg::LINK_TIMEOUT_MS + 1)
                     .min(cfg::REMOTE_LEASE_MS);
                 if ttl > 0 && (l.left != 0 || l.right != 0) {
-                    let output = if l.manual_drive {
+                    // Manual and cleaning drives hold heading or turn rate from the IMU.
+                    let output = if l.manual_drive || l.navigation {
                         use crate::config::{drive, navigation as nav, sensors};
                         let sample = crate::sensors::steering_sample();
                         if sensors::imu() && sample.is_none() {
@@ -49,7 +50,8 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
                             None
                         } else {
                             let logical = (l.left * nav::LEFT_POLARITY, l.right * nav::RIGHT_POLARITY);
-                            let (left,right) = steering.step(logical, sample, drive::MAX_DUTY);
+                            let (left,right) = steering.step(logical, sample,
+                                if l.navigation { MAX_STEER_DUTY } else { drive::MAX_DUTY });
                             frame[0] = 0xD4;
                             Some((left * nav::LEFT_POLARITY, right * nav::RIGHT_POLARITY))
                         }

@@ -13,7 +13,7 @@ pub struct Lease {
     pub right: i8,
     pub blower: bool,
     pub expires: Instant,
-    navigation: bool,
+    pub(super) navigation: bool,
     pub(super) manual_drive: bool,
     /// Started from the setup-AP diagnostics page; exempt from the lift interlock.
     setup: bool,
