@@ -40,8 +40,11 @@ pub fn broker_host(value: &str) -> Option<&str> {
             && label.len() <= 63
             && !label.starts_with('-')
             && !label.ends_with('-')
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    }) && host.bytes().any(|b| b.is_ascii_alphabetic()) {
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) && host.bytes().any(|b| b.is_ascii_alphabetic())
+    {
         Some(host)
     } else {
         None
@@ -54,10 +57,19 @@ mod tests {
 
     #[test]
     fn endpoints() {
-        assert_eq!(broker_host("mqtts://mqtt.example.com:8883"), Some("mqtt.example.com"));
+        assert_eq!(
+            broker_host("mqtts://mqtt.example.com:8883"),
+            Some("mqtt.example.com")
+        );
         assert_eq!(broker_host("mqtt.example.com"), Some("mqtt.example.com"));
-        for value in ["mqtt://mqtt.example.com", "mqtt.example.com:1883", "mqtt.example.com/path",
-            "127.0.0.1", "bad..example.com", "user@mqtt.example.com"] {
+        for value in [
+            "mqtt://mqtt.example.com",
+            "mqtt.example.com:1883",
+            "mqtt.example.com/path",
+            "127.0.0.1",
+            "bad..example.com",
+            "user@mqtt.example.com",
+        ] {
             assert_eq!(broker_host(value), None);
         }
     }

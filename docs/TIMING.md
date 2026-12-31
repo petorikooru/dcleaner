@@ -13,7 +13,7 @@ and other work can postpone execution. The Uno runs a separate loop and ISRs.
 | Navigation | 20 ms tick, 100 ms lease | Five nominal ticks per lease. Turn timeout 4 s, sweep timeout 15 s, session limit 60 s. |
 | Manual drive | 2 s challenge, 750 ms command lease | Renew before expiry. The motor controller also checks live range and battery. |
 | Motor I²C1 | 30 ms transfer timeout, 10 ms sleep after success, 100 ms after failure | The loop interval includes transaction time. It caps Uno authority at 75 ms and subtracts 9 ms from remaining ESP lease time before transmission. |
-| Uno | 70 ms sonar trigger, 10 µs trigger high, 30 ms echo limit | INT0 captures edges. Age over 150 ms is rejected. Watchdog nominally 250 ms. |
+| Uno | 70 ms sonar trigger, 10 µs trigger high, 30 ms echo limit | INT1 captures edges. Age over 150 ms is rejected. Watchdog nominally 250 ms. |
 | Blower | 10 ms sleep between polls | Output change waits for the task to run. Motor and blower use the same lease. |
 | Bench | 500 ms cooldown, 5000 ms maximum pulse | Wait for idle and cooldown after stopping before the next pulse. |
 | I²C0 | 100 ms per transaction including lock acquisition | A slow peripheral can delay peers. Recovery retry is 1000 ms. |
@@ -22,6 +22,74 @@ and other work can postpone execution. The Uno runs a separate loop and ISRs.
 | BMP280 and battery | 1000 ms each | Snapshot limit 3000 ms. Battery uses 16 samples per reading. |
 | Supervisor | 200 ms indicator poll setting, 10 s sensor grace | Missing startup data eventually degrades health. Disabled optional sensors are excluded. |
 | Setup | 20 s HTTP request timeout | Flash queue send and save acknowledgment each have a 5 s limit. |
+
+## Motor link cycle
+
+```mermaid
+sequenceDiagram
+    participant C as Lease control
+    participant M as Motor task (ESP)
+    participant U as Uno
+    participant W as Wheels
+    loop about every 12 ms
+        M->>C: read current lease
+        C-->>M: duties and time left
+        M->>U: 6-byte frame, lifetime at most 75 ms
+        U->>W: set PWM
+        U-->>M: echo, plus range in sonar mode
+        Note over M: check echo and CRC, then sleep 10 ms
+    end
+```
+
+## When the link drops
+
+```mermaid
+sequenceDiagram
+    participant M as Motor task (ESP)
+    participant U as Uno
+    M-xU: frame lost
+    Note over M: 30 ms transfer timeout, raise fault, revoke lease
+    Note over U: lifetime runs out (75 ms or less), wheels stop
+    loop retry, 100 ms after each failure
+        M->>U: STOP frame
+    end
+    U-->>M: good echo, 5 in a row
+    Note over M: fault clears, a new command is needed to move
+```
+
+## Manual drive lease
+
+```mermaid
+sequenceDiagram
+    participant A as App
+    participant R as Robot
+    A->>R: MANUAL_PREPARE
+    R-->>A: nonce, valid 2 s
+    A->>R: MANUAL_START
+    R-->>A: accepted, new nonce
+    Note over R: lease 750 ms
+    A->>R: MANUAL_RENEW
+    R-->>A: accepted, new nonce
+    Note over R: lease restarts at 750 ms
+    Note over A: button released or network lost
+    Note over R: no renewal, lease expires, motors stop
+```
+
+## Sonar cycle
+
+```mermaid
+sequenceDiagram
+    participant U as Uno
+    participant S as HC-SR04
+    loop every 70 ms
+        U->>S: 10 us trigger pulse
+        alt echo within 30 ms
+            S-->>U: echo pulse, width gives range
+        else no echo
+            Note over U: range marked invalid
+        end
+    end
+```
 
 ## Worked bus budget
 

@@ -1,8 +1,8 @@
 //! Active-high MOSFET switch. No physical fan speed feedback is available.
+use crate::{actuators::control, config::actuators as cfg};
+use dcleaning::actuator_fsm::{transition, Event, State};
 use embassy_time::Timer;
 use esp_hal::gpio::Output;
-use dcleaning::actuator_fsm::{transition, Event, State};
-use crate::{actuators::control, config::actuators as cfg};
 
 #[embassy_executor::task]
 pub async fn run(mut gate: Output<'static>) {
@@ -23,7 +23,9 @@ pub async fn run(mut gate: Output<'static>) {
             }
             _ => {}
         }
-        if state == State::Fault { gate.set_low(); }
+        if state == State::Fault {
+            gate.set_low();
+        }
         control::status(false, state);
         Timer::after_millis(cfg::POLL_MS).await;
     }

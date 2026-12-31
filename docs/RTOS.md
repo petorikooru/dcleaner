@@ -20,6 +20,27 @@ produce decisions without owning GPIO or waiting for hardware.
 | StaticCell | src/sensors/mod.rs | Initializes the shared I²C0 bus once with static lifetime. Its inner mutex provides exclusion. |
 | Ticker, Timer, with_timeout | src/lift/mod.rs, src/actuators/motor_driver.rs, src/sensors/bus.rs | A ticker targets recurring instants. A timer adds delay after work. A timeout bounds cooperative waiting and requires cancellation-safe operations. |
 
+## How tasks share data
+
+```mermaid
+flowchart LR
+    bus["I2C0 sensor tasks"] -->|async mutex| i2c[("I2C bus")]
+    bus -->|blocking mutex| samples[("Latest samples")]
+    samples --> nav["Navigation"]
+    samples --> lift["Lift monitor"]
+    samples --> motor["Motor link"]
+    lift -->|blocking mutex| report[("Lift report")]
+    report --> lease
+    nav -->|blocking mutex| lease[("Current lease")]
+    mqtt["MQTT"] -->|blocking mutex| lease
+    lease --> motor
+    lease --> blower["Blower"]
+    mqtt -->|channel REQUEST| ota["OTA"]
+    ota -->|channel RESPONSE| mqtt
+    health["LED, Wi-Fi, MQTT"] -->|signals| sup["Supervisor"]
+    sup -->|signal| led["LED task"]
+```
+
 ## Semaphores and queues
 
 A counting semaphore grants up to N simultaneous permits, for example for
@@ -36,7 +57,7 @@ Do not use it to count wheel pulses or preserve every command.
 2. Motor and blower tasks read the lease independently. The motor task
    owns I²C1 exclusively. It sends a sequence and deadline, verifies the
    echo and publishes a range only in HC mode.
-3. On the Uno, Wire callbacks run in interrupt context. INT0 timestamps
+3. On the Uno, Wire callbacks run in interrupt context. INT1 timestamps
    echo edges. The main loop uses AVR atomic blocks around shared multi-byte
    values. Volatile alone cannot prevent a torn 32-bit read on an 8-bit CPU.
 4. A stop or expired lease removes authority. An invalid link reply raises

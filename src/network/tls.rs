@@ -16,13 +16,19 @@ impl ErrorType for Socket<'_> {
 
 impl Read for Socket<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        self.0.read(buf).await.map_err(|_| ErrorKind::ConnectionReset)
+        self.0
+            .read(buf)
+            .await
+            .map_err(|_| ErrorKind::ConnectionReset)
     }
 }
 
 impl Write for Socket<'_> {
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        self.0.write(buf).await.map_err(|_| ErrorKind::ConnectionReset)
+        self.0
+            .write(buf)
+            .await
+            .map_err(|_| ErrorKind::ConnectionReset)
     }
 
     async fn flush(&mut self) -> Result<(), Self::Error> {

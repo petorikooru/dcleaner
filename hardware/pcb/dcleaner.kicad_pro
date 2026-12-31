@@ -553,7 +553,7 @@
       "netlist": "",
       "plot": "gbr/",
       "specctra_dsn": "",
-      "step": "",
+      "step": "dcleaner.stl",
       "vrml": ""
     },
     "page_layout_descr_file": ""

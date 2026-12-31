@@ -1,6 +1,11 @@
 //! WPA2 station lifecycle and DHCP. The Wi-Fi task owns the controller;
 //! the runner owns the station interface and handles packets independently.
 
+use super::provision;
+use dcleaning::{
+    wifi_credentials::{Credentials, Record},
+    wifi_fsm::{transition, WifiEvent, WifiState},
+};
 use embassy_executor::Spawner;
 use embassy_net::{Runner, Stack, StackResources};
 use embassy_time::{with_timeout, Duration, Instant, Timer};
@@ -10,8 +15,6 @@ use esp_radio::{
     Controller,
 };
 use static_cell::StaticCell;
-use dcleaning::{wifi_fsm::{transition, WifiEvent, WifiState}, wifi_credentials::{Credentials, Record}};
-use super::provision;
 
 use crate::{
     config::network as cfg,
@@ -34,7 +37,9 @@ pub async fn run(peripheral: WIFI<'static>, spawner: Spawner, boot: Option<(Reco
     let persistent = boot.is_some();
     let (mut record, gesture) = boot.unwrap_or_default();
     if record.confirmed.is_none() {
-        record.confirmed = cfg::SSID.zip(cfg::PASSWORD).and_then(|(s,p)| Credentials::new(s,p));
+        record.confirmed = cfg::SSID
+            .zip(cfg::PASSWORD)
+            .and_then(|(s, p)| Credentials::new(s, p));
     }
     let setup = gesture || record.setup || (record.confirmed.is_none() && record.pending.is_none());
     if setup && !persistent {
@@ -51,14 +56,15 @@ pub async fn run(peripheral: WIFI<'static>, spawner: Spawner, boot: Option<(Reco
             return;
         }
     };
-    let (mut controller, interfaces) = match esp_radio::wifi::new(radio, peripheral, Config::default()) {
-        Ok(value) => value,
-        Err(error) => {
-            esp_println::println!("Wi-Fi initialization failed: {:?}", error);
-            WIFI_HEALTH.signal(Health::Degraded);
-            return;
-        }
-    };
+    let (mut controller, interfaces) =
+        match esp_radio::wifi::new(radio, peripheral, Config::default()) {
+            Ok(value) => value,
+            Err(error) => {
+                esp_println::println!("Wi-Fi initialization failed: {:?}", error);
+                WIFI_HEALTH.signal(Health::Degraded);
+                return;
+            }
+        };
     let rng = Rng::new();
     let seed = (u64::from(rng.random()) << 32) | u64::from(rng.random());
     if setup {
@@ -78,7 +84,9 @@ pub async fn run(peripheral: WIFI<'static>, spawner: Spawner, boot: Option<(Reco
         .with_auth_method(AuthMethod::Wpa2Personal);
     if controller.set_config(&ModeConfig::Client(client)).is_err() {
         WIFI_HEALTH.signal(Health::Degraded);
-        if trial { reject_trial(record).await; }
+        if trial {
+            reject_trial(record).await;
+        }
         return;
     }
 
@@ -94,7 +102,9 @@ pub async fn run(peripheral: WIFI<'static>, spawner: Spawner, boot: Option<(Reco
         return;
     }
 
-    if !trial { spawn_mqtt(spawner, stack); }
+    if !trial {
+        spawn_mqtt(spawner, stack);
+    }
     lifecycle(&mut controller, stack, spawner, record, trial).await;
 }
 
@@ -116,14 +126,25 @@ async fn reject_trial(mut record: Record) {
     core::future::pending::<()>().await;
 }
 
-async fn lifecycle(controller: &mut WifiController<'static>, stack: Stack<'static>, spawner: Spawner, mut record: Record, mut trial: bool) -> ! {
+async fn lifecycle(
+    controller: &mut WifiController<'static>,
+    stack: Stack<'static>,
+    spawner: Spawner,
+    mut record: Record,
+    mut trial: bool,
+) -> ! {
     use WifiEvent::*;
     use WifiState::*;
     let mut state = Starting;
     loop {
         let event = match state {
             Starting => {
-                match with_timeout(Duration::from_millis(cfg::START_TIMEOUT_MS), controller.start_async()).await {
+                match with_timeout(
+                    Duration::from_millis(cfg::START_TIMEOUT_MS),
+                    controller.start_async(),
+                )
+                .await
+                {
                     Ok(Ok(())) => Started,
                     Ok(Err(error)) => {
                         esp_println::println!("Wi-Fi start failed: {:?}", error);
@@ -134,7 +155,12 @@ async fn lifecycle(controller: &mut WifiController<'static>, stack: Stack<'stati
             }
             Connecting => {
                 esp_println::println!("Wi-Fi connecting");
-                match with_timeout(Duration::from_millis(cfg::CONNECT_TIMEOUT_MS), controller.connect_async()).await {
+                match with_timeout(
+                    Duration::from_millis(cfg::CONNECT_TIMEOUT_MS),
+                    controller.connect_async(),
+                )
+                .await
+                {
                     Ok(Ok(())) => Associated,
                     Ok(Err(error)) => {
                         esp_println::println!("Wi-Fi association failed: {:?}", error);
@@ -186,12 +212,19 @@ async fn lifecycle(controller: &mut WifiController<'static>, stack: Stack<'stati
             }
             Recovering => {
                 WIFI_HEALTH.signal(Health::Degraded);
-                if trial { reject_trial(record.clone()).await; }
+                if trial {
+                    reject_trial(record.clone()).await;
+                }
                 // A timed-out async driver operation may still be in flight.
                 // Stop the station and wait for confirmation before restarting.
                 let stopped = match controller.is_started() {
                     Ok(false) => true,
-                    _ => match with_timeout(Duration::from_millis(cfg::STOP_TIMEOUT_MS), controller.stop_async()).await {
+                    _ => match with_timeout(
+                        Duration::from_millis(cfg::STOP_TIMEOUT_MS),
+                        controller.stop_async(),
+                    )
+                    .await
+                    {
                         Ok(Ok(())) => true,
                         Ok(Err(error)) => {
                             esp_println::println!("Wi-Fi stop failed: {:?}", error);

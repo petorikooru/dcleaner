@@ -1,12 +1,12 @@
 //! WS2812 driver and independent steady status indicator task.
 
+use dcleaning::led_fsm::{transition, Indicator, LedEvent, LedState};
 use embassy_time::Timer;
 use esp_hal::{
     gpio::Level,
     rmt::{Channel, PulseCode, Tx},
     Async,
 };
-use dcleaning::led_fsm::{transition, Indicator, LedEvent, LedState};
 
 use crate::{
     config::system::{indicator_rgb, LED_RETRY_MS},
@@ -49,19 +49,17 @@ pub async fn run(mut channel: Channel<'static, Async, Tx>) {
                 requested = LED_INDICATOR.wait().await;
                 LedEvent::Requested
             }
-            LedState::Pending => {
-                match channel.transmit(&frame(indicator_rgb(requested))).await {
-                    Ok(()) => {
-                        LED_HEALTH.signal(Health::Operational);
-                        LedEvent::Sent
-                    }
-                    Err(error) => {
-                        esp_println::println!("LED RMT transmission failed: {:?}", error);
-                        LED_HEALTH.signal(Health::Degraded);
-                        LedEvent::Failed
-                    }
+            LedState::Pending => match channel.transmit(&frame(indicator_rgb(requested))).await {
+                Ok(()) => {
+                    LED_HEALTH.signal(Health::Operational);
+                    LedEvent::Sent
                 }
-            }
+                Err(error) => {
+                    esp_println::println!("LED RMT transmission failed: {:?}", error);
+                    LED_HEALTH.signal(Health::Degraded);
+                    LedEvent::Failed
+                }
+            },
         };
         state = match transition(state, event) {
             Ok(next) => next,

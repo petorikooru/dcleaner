@@ -10,7 +10,7 @@ pub const RIGHT_POLARITY: i8 = 1;
 // Z-up MPU6050 convention: clockwise turns decrease yaw.
 pub const RIGHT_YAW_SIGN: f32 = -1.0;
 pub const WALL_MM: u32 = 350; // Extra coast margin at 55% duty.
-pub const HARD_STOP_MM: u32 = 120;
+pub const HARD_STOP_MM: u32 = 100;
 pub const TURN_TOLERANCE_DEG: f32 = 8.0;
 pub const MAX_HEADING_ERROR_DEG: f32 = 25.0;
 pub const SHIFT_MS: u64 = 300; // Time, NOT measured distance; calibrate on floor.

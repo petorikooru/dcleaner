@@ -7,4 +7,4 @@ pub const ALLOW_TURNS: bool = true;
 pub const MAX_DUTY: u8 = 60;
 pub const LEASE_MS: u16 = 750;
 pub const CHALLENGE_MS: u64 = 2_000;
-pub const MIN_RANGE_MM: u32 = 50;
+pub const MIN_RANGE_MM: u32 = 100;

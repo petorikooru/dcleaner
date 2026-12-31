@@ -1,8 +1,8 @@
 //! Bounded persistent Wi-Fi record. Two flash copies use generations and
 //! SHA-256 to reject incomplete writes; this is integrity, not encryption.
+use crate::wifi_fsm::valid_credentials;
 use heapless::String;
 use sha2::{Digest, Sha256};
-use crate::wifi_fsm::valid_credentials;
 
 pub const RECORD_SIZE: usize = 256;
 #[derive(Clone, PartialEq, Eq)]
@@ -12,8 +12,13 @@ pub struct Credentials {
 }
 impl Credentials {
     pub fn new(ssid: &str, password: &str) -> Option<Self> {
-        if !valid_credentials(ssid, password) { return None; }
-        let mut result = Self { ssid: String::new(), password: String::new() };
+        if !valid_credentials(ssid, password) {
+            return None;
+        }
+        let mut result = Self {
+            ssid: String::new(),
+            password: String::new(),
+        };
         result.ssid.push_str(ssid).ok()?;
         result.password.push_str(password).ok()?;
         Some(result)
@@ -33,18 +38,22 @@ fn put(out: &mut [u8], value: &Option<Credentials>) {
     if let Some(c) = value {
         out[0] = c.ssid.len() as u8;
         out[1] = c.password.len() as u8;
-        out[2..2+c.ssid.len()].copy_from_slice(c.ssid.as_bytes());
-        out[34..34+c.password.len()].copy_from_slice(c.password.as_bytes());
+        out[2..2 + c.ssid.len()].copy_from_slice(c.ssid.as_bytes());
+        out[34..34 + c.password.len()].copy_from_slice(c.password.as_bytes());
     }
 }
 fn get(bytes: &[u8]) -> Option<Option<Credentials>> {
     let ssid_len = usize::from(bytes[0]);
     let pass_len = usize::from(bytes[1]);
-    if ssid_len == 0 && pass_len == 0 { return Some(None); }
-    if ssid_len > 32 || pass_len > 63 { return None; }
+    if ssid_len == 0 && pass_len == 0 {
+        return Some(None);
+    }
+    if ssid_len > 32 || pass_len > 63 {
+        return None;
+    }
     Some(Some(Credentials::new(
-        core::str::from_utf8(&bytes[2..2+ssid_len]).ok()?,
-        core::str::from_utf8(&bytes[34..34+pass_len]).ok()?,
+        core::str::from_utf8(&bytes[2..2 + ssid_len]).ok()?,
+        core::str::from_utf8(&bytes[34..34 + pass_len]).ok()?,
     )?))
 }
 impl Record {
@@ -61,8 +70,12 @@ impl Record {
         out
     }
     pub fn decode(bytes: &[u8; RECORD_SIZE]) -> Option<Self> {
-        if &bytes[..4] != b"DCW1" || bytes[8] > 1
-            || Sha256::digest(&bytes[..224])[..] != bytes[224..] { return None; }
+        if &bytes[..4] != b"DCW1"
+            || bytes[8] > 1
+            || Sha256::digest(&bytes[..224])[..] != bytes[224..]
+        {
+            return None;
+        }
         Some(Self {
             generation: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
             sensors: match bytes[9] {
@@ -83,14 +96,22 @@ mod tests {
     #[test]
     fn sensor_settings_roundtrip() {
         for sensors in (0..16).map(Some).chain(core::iter::once(None)) {
-            let r = Record { sensors, ..Record::default() };
+            let r = Record {
+                sensors,
+                ..Record::default()
+            };
             assert!(Record::decode(&r.encode()) == Some(r));
         }
     }
     #[test]
     fn record_roundtrip_and_torn_write() {
-        let record = Record { generation: 42, confirmed: Credentials::new("old", "old-pass"),
-            pending: Credentials::new("new", "new-pass"), setup: false, sensors: Some(9) };
+        let record = Record {
+            generation: 42,
+            confirmed: Credentials::new("old", "old-pass"),
+            pending: Credentials::new("new", "new-pass"),
+            setup: false,
+            sensors: Some(9),
+        };
         let mut bytes = record.encode();
         assert!(Record::decode(&bytes) == Some(record));
         bytes[100] ^= 1;

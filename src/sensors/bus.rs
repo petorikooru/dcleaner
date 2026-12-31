@@ -4,7 +4,10 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
 use embassy_time::{with_timeout, Duration};
 use embedded_hal::i2c::{ErrorType, Operation};
 use embedded_hal_async::i2c::I2c as AsyncI2c;
-use esp_hal::{i2c::master::{Error, I2c}, Async};
+use esp_hal::{
+    i2c::master::{Error, I2c},
+    Async,
+};
 
 pub type Bus = Mutex<CriticalSectionRawMutex, I2c<'static, Async>>;
 
@@ -25,14 +28,27 @@ impl embedded_hal::i2c::Error for BusError {
         }
     }
 }
-impl ErrorType for Device { type Error = BusError; }
+impl ErrorType for Device {
+    type Error = BusError;
+}
 
 impl AsyncI2c for Device {
-    async fn transaction(&mut self, address: u8, ops: &mut [Operation<'_>]) -> Result<(), Self::Error> {
-        with_timeout(Duration::from_millis(crate::config::sensors::I2C_TIMEOUT_MS), async {
-            let mut bus = self.0.lock().await;
-            AsyncI2c::transaction(&mut *bus, address, ops).await.map_err(BusError::Hal)
-        }).await.map_err(|_| BusError::Timeout)?
+    async fn transaction(
+        &mut self,
+        address: u8,
+        ops: &mut [Operation<'_>],
+    ) -> Result<(), Self::Error> {
+        with_timeout(
+            Duration::from_millis(crate::config::sensors::I2C_TIMEOUT_MS),
+            async {
+                let mut bus = self.0.lock().await;
+                AsyncI2c::transaction(&mut *bus, address, ops)
+                    .await
+                    .map_err(BusError::Hal)
+            },
+        )
+        .await
+        .map_err(|_| BusError::Timeout)?
     }
 }
 
@@ -41,7 +57,8 @@ pub async fn scan(device: &mut Device) -> heapless::Vec<u8, 16> {
     let mut found = heapless::Vec::new();
     for address in 0x08..0x78u8 {
         let mut byte = [0u8];
-        if AsyncI2c::read(device, address, &mut byte).await.is_ok() && found.push(address).is_err() {
+        if AsyncI2c::read(device, address, &mut byte).await.is_ok() && found.push(address).is_err()
+        {
             break;
         }
     }

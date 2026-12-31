@@ -1,9 +1,9 @@
 //! Setup diagnostics. The snapshot only observes existing task snapshots;
 //! bench pulses are a separate guarded POST (/api/bench) handled in http.rs.
 use core::sync::atomic::Ordering;
+use dcleaning::wifi_credentials::Record;
 use embassy_time::Instant;
 use serde::Serialize;
-use dcleaning::wifi_credentials::Record;
 
 use super::scan::{Scanner, Status as ScanStatus};
 use crate::{actuators::control, ota, sensors};

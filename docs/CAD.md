@@ -1,10 +1,10 @@
-# dcleaner V17 CAD source
+# Enclosure CAD source (V17)
 
 The complete parametric enclosure model, organized by component. The current model includes the split enclosure, wheel arches and liners, battery cradle, dust and airflow parts, rear PCB controls, front LEDs, USB-C power inlet, and adjustable lift-switch bracket.
 
 ## Build
 
-Run these commands from the project folder with Python in an environment that supports CadQuery 2.7:
+Run these commands from `hardware/3d/` with Python in an environment that supports CadQuery 2.7:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -40,4 +40,4 @@ python tools/check_triangle_intersections.py exports
 python tools/render_preview.py exports
 ```
 
-See [V17 mechanical notes](V17-mechanical-notes.md) for the switch, charge-port and physical-fit assumptions. This source generates the CAD files. Firmware for sensing lift, pausing, and resuming was outside the CAD work.
+See [mechanical notes](MECHANICAL.md) for the switch, charge-port and physical-fit assumptions. This source generates the CAD files. Firmware for sensing lift, pausing, and resuming was outside the CAD work.

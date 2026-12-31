@@ -61,8 +61,8 @@ pub fn insert<const N: usize>(networks: &mut Vec<Network, N>, candidate: Network
         }
     } else if !networks.is_full() {
         let _ = networks.push(candidate);
-    } else if let Some((index, weakest)) = networks.iter().enumerate()
-        .min_by_key(|(_, n)| rank(n)) {
+    } else if let Some((index, weakest)) = networks.iter().enumerate().min_by_key(|(_, n)| rank(n))
+    {
         if rank(&candidate) > rank(weakest) {
             networks[index] = candidate;
         }

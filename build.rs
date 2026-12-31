@@ -3,8 +3,15 @@
 use std::{env, fs, path::PathBuf};
 
 const KEYS: [&str; 9] = [
-    "WIFI_SSID", "WIFI_PASSWORD", "MQTT_BROKER", "MQTT_USER",
-    "MQTT_PASSWORD", "MQTT_CA_CERT", "MQTT_TOPIC", "OTA_PUBLIC_KEY", "WIFI_SETUP_PASSWORD",
+    "WIFI_SSID",
+    "WIFI_PASSWORD",
+    "MQTT_BROKER",
+    "MQTT_USER",
+    "MQTT_PASSWORD",
+    "MQTT_CA_CERT",
+    "MQTT_TOPIC",
+    "OTA_PUBLIC_KEY",
+    "WIFI_SETUP_PASSWORD",
 ];
 
 fn main() -> Result<(), &'static str> {
@@ -36,7 +43,9 @@ fn main() -> Result<(), &'static str> {
         let value = match env::var(key) {
             Ok(value) => Some(value),
             Err(env::VarError::NotPresent) => fallback,
-            Err(env::VarError::NotUnicode(_)) => return Err("Invalid credential environment encoding"),
+            Err(env::VarError::NotUnicode(_)) => {
+                return Err("Invalid credential environment encoding")
+            }
         };
 
         if let Some(value) = value {

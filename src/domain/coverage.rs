@@ -1,10 +1,25 @@
 //! Reactive serpentine sweep inspired by Choset & Pignon (1997).
 //! Not full boustrophedon cellular decomposition or a complete coverage planner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase { Sweep, TurnOut, Shift, TurnIn, Settle, Finished, Fault }
+pub enum Phase {
+    Sweep,
+    TurnOut,
+    Shift,
+    TurnIn,
+    Settle,
+    Finished,
+    Fault,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action { Forward, Right, Left, Stop, Finished(&'static str), Fault(&'static str) }
+pub enum Action {
+    Forward,
+    Right,
+    Left,
+    Stop,
+    Finished(&'static str),
+    Fault(&'static str),
+}
 
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -22,7 +37,9 @@ pub struct Config {
 
 pub fn wrap(angle: f32) -> f32 {
     let mut value = (angle + 180.0) % 360.0;
-    if value < 0.0 { value += 360.0; }
+    if value < 0.0 {
+        value += 360.0;
+    }
     value - 180.0
 }
 
@@ -40,11 +57,22 @@ pub struct Planner {
 
 impl Planner {
     pub fn new(cfg: Config, now: u64, yaw: f32) -> Self {
-        Self { cfg, phase: Phase::Settle, next: Phase::Sweep, began: now,
-            entered: now, lane_yaw: yaw, target: yaw, right: true, terminal: None }
+        Self {
+            cfg,
+            phase: Phase::Settle,
+            next: Phase::Sweep,
+            began: now,
+            entered: now,
+            lane_yaw: yaw,
+            target: yaw,
+            right: true,
+            terminal: None,
+        }
     }
 
-    pub fn phase(&self) -> Phase { self.phase }
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
 
     /// Relocation invalidates the old geometric target and shift progress.
     /// Keep the session deadline and alternating turn parity; rebuild a lane
@@ -58,7 +86,11 @@ impl Planner {
     }
 
     fn terminal(&mut self, action: Action) -> Action {
-        self.phase = if matches!(action, Action::Fault(_)) { Phase::Fault } else { Phase::Finished };
+        self.phase = if matches!(action, Action::Fault(_)) {
+            Phase::Fault
+        } else {
+            Phase::Finished
+        };
         self.terminal = Some(action);
         action
     }
@@ -71,7 +103,9 @@ impl Planner {
     }
 
     pub fn step(&mut self, now: u64, range: Option<u32>, yaw: Option<f32>) -> Action {
-        if let Some(action) = self.terminal { return action; }
+        if let Some(action) = self.terminal {
+            return action;
+        }
         let (Some(range), Some(yaw)) = (range, yaw.filter(|y| y.is_finite())) else {
             return self.terminal(Action::Fault("SENSOR_UNAVAILABLE"));
         };
@@ -82,7 +116,11 @@ impl Planner {
             return self.terminal(Action::Finished("SESSION_LIMIT"));
         }
         let elapsed = now.saturating_sub(self.entered);
-        let sign = if self.right { self.cfg.right_yaw_sign } else { -self.cfg.right_yaw_sign };
+        let sign = if self.right {
+            self.cfg.right_yaw_sign
+        } else {
+            -self.cfg.right_yaw_sign
+        };
         match self.phase {
             Phase::Settle => {
                 if elapsed >= self.cfg.settle_ms {
@@ -106,7 +144,9 @@ impl Planner {
                     self.terminal(Action::Finished("SWEEP_LIMIT"))
                 } else if wrap(yaw - self.lane_yaw).abs() > self.cfg.max_heading_error_deg {
                     self.terminal(Action::Fault("HEADING_DRIFT"))
-                } else { Action::Forward }
+                } else {
+                    Action::Forward
+                }
             }
             Phase::TurnOut | Phase::TurnIn => {
                 let error = wrap(self.target - yaw);
@@ -120,7 +160,11 @@ impl Planner {
                     }
                 } else if elapsed >= self.cfg.turn_timeout_ms || error * sign < 0.0 {
                     self.terminal(Action::Fault("TURN_TIMEOUT_OR_OVERSHOOT"))
-                } else if self.right { Action::Right } else { Action::Left }
+                } else if self.right {
+                    Action::Right
+                } else {
+                    Action::Left
+                }
             }
             Phase::Shift => {
                 if range <= self.cfg.wall_mm {
@@ -129,7 +173,9 @@ impl Planner {
                     self.terminal(Action::Fault("HEADING_DRIFT"))
                 } else if elapsed >= self.cfg.shift_ms {
                     self.settle(now, Phase::TurnIn)
-                } else { Action::Forward }
+                } else {
+                    Action::Forward
+                }
             }
             Phase::Finished | Phase::Fault => Action::Stop,
         }
@@ -140,9 +186,18 @@ impl Planner {
 mod tests {
     use super::*;
     fn cfg() -> Config {
-        Config { right_yaw_sign: -1.0, wall_mm: 250, hard_stop_mm: 120,
-            tolerance_deg: 8.0, max_heading_error_deg: 25.0, shift_ms: 600,
-            settle_ms: 650, turn_timeout_ms: 4000, sweep_timeout_ms: 15000, session_ms: 60000 }
+        Config {
+            right_yaw_sign: -1.0,
+            wall_mm: 250,
+            hard_stop_mm: 120,
+            tolerance_deg: 8.0,
+            max_heading_error_deg: 25.0,
+            shift_ms: 600,
+            settle_ms: 650,
+            turn_timeout_ms: 4000,
+            sweep_timeout_ms: 15000,
+            session_ms: 60000,
+        }
     }
     #[test]
     fn right_then_left_serpentine() {
@@ -169,10 +224,19 @@ mod tests {
     #[test]
     fn missing_range_and_close_obstacle_latch() {
         let mut p = Planner::new(cfg(), 0, 0.0);
-        assert_eq!(p.step(1, None, Some(0.0)), Action::Fault("SENSOR_UNAVAILABLE"));
-        assert_eq!(p.step(2, Some(1000), Some(0.0)), Action::Fault("SENSOR_UNAVAILABLE"));
+        assert_eq!(
+            p.step(1, None, Some(0.0)),
+            Action::Fault("SENSOR_UNAVAILABLE")
+        );
+        assert_eq!(
+            p.step(2, Some(1000), Some(0.0)),
+            Action::Fault("SENSOR_UNAVAILABLE")
+        );
         let mut p = Planner::new(cfg(), 0, 0.0);
-        assert_eq!(p.step(1, Some(99), Some(0.0)), Action::Fault("OBSTACLE_TOO_CLOSE"));
+        assert_eq!(
+            p.step(1, Some(99), Some(0.0)),
+            Action::Fault("OBSTACLE_TOO_CLOSE")
+        );
     }
     #[test]
     fn blocked_shift_and_turn_timeout() {
@@ -180,14 +244,20 @@ mod tests {
         let _ = p.step(650, Some(250), Some(0.0));
         let _ = p.step(670, Some(250), Some(0.0));
         let _ = p.step(1320, Some(250), Some(0.0));
-        assert_eq!(p.step(5320, Some(250), Some(0.0)), Action::Fault("TURN_TIMEOUT_OR_OVERSHOOT"));
+        assert_eq!(
+            p.step(5320, Some(250), Some(0.0)),
+            Action::Fault("TURN_TIMEOUT_OR_OVERSHOOT")
+        );
         let mut p = Planner::new(cfg(), 0, 0.0);
         let _ = p.step(650, Some(250), Some(0.0));
         let _ = p.step(670, Some(250), Some(0.0));
         let _ = p.step(1320, Some(250), Some(0.0));
         let _ = p.step(1400, Some(1000), Some(-90.0));
         let _ = p.step(2050, Some(250), Some(-90.0));
-        assert_eq!(p.step(2070, Some(250), Some(-90.0)), Action::Finished("SHIFT_BLOCKED"));
+        assert_eq!(
+            p.step(2070, Some(250), Some(-90.0)),
+            Action::Finished("SHIFT_BLOCKED")
+        );
     }
     #[test]
     fn pickup_restarts_lane_without_extending_session() {
@@ -198,13 +268,19 @@ mod tests {
         assert_eq!(p.step(10001, Some(1000), Some(45.0)), Action::Stop);
         assert_eq!(p.step(10650, Some(1000), Some(45.0)), Action::Stop);
         assert_eq!(p.step(10670, Some(1000), Some(45.0)), Action::Forward);
-        assert_eq!(p.step(60000, Some(1000), Some(45.0)), Action::Finished("SESSION_LIMIT"));
+        assert_eq!(
+            p.step(60000, Some(1000), Some(45.0)),
+            Action::Finished("SESSION_LIMIT")
+        );
     }
     #[test]
     fn heading_wrap_and_session_limit() {
         assert_eq!(wrap(270.0), -90.0);
         assert_eq!(wrap(-270.0), 90.0);
         let mut p = Planner::new(cfg(), 0, 0.0);
-        assert_eq!(p.step(60000, Some(1000), Some(0.0)), Action::Finished("SESSION_LIMIT"));
+        assert_eq!(
+            p.step(60000, Some(1000), Some(0.0)),
+            Action::Finished("SESSION_LIMIT")
+        );
     }
 }

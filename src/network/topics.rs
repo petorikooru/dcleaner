@@ -42,12 +42,18 @@ impl Topics {
         if base.is_empty()
             || base.starts_with('$')
             || base.split('/').any(|segment| segment.is_empty())
-            || base.bytes().any(|b| b == b'+' || b == b'#' || b < 32 || b == 127)
+            || base
+                .bytes()
+                .any(|b| b == b'+' || b == b'#' || b < 32 || b == 127)
         {
             return None;
         }
         Some(Self {
-            base: { let mut value = String::new(); value.push_str(base).ok()?; value },
+            base: {
+                let mut value = String::new();
+                value.push_str(base).ok()?;
+                value
+            },
             ota_chunk: name(base, "ota/chunk")?,
             ota_ack: name(base, "ota/ack")?,
             cmd: name(base, "cmd")?,

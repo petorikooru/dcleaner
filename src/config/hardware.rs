@@ -51,14 +51,22 @@ macro_rules! board_pins {
                     Input::new(p.$wheel_left, InputConfig::default().with_pull(Pull::Up)),
                     Input::new(p.$wheel_right, InputConfig::default().with_pull(Pull::Up)),
                 ))
-            } else { None };
+            } else {
+                None
+            };
             if let Err(error) = spawner.spawn(crate::lift::run(switches)) {
                 esp_println::println!("Lift monitor spawn failed: {:?}", error);
             }
             let mut flash = esp_storage::FlashStorage::new(p.FLASH);
-            crate::config::sensors::initialize(crate::network::provision::storage::sensor_profile(&mut flash));
+            crate::config::sensors::initialize(crate::network::provision::storage::sensor_profile(
+                &mut flash,
+            ));
             crate::sensors::spawn(spawner, p.I2C0, p.$sda, p.$scl, p.ADC1, p.$battery);
-            Ok(Board { led, wifi: p.WIFI, flash })
+            Ok(Board {
+                led,
+                wifi: p.WIFI,
+                flash,
+            })
         }
     };
 }
@@ -70,7 +78,7 @@ board_pins!(
     scl: GPIO13,
     battery: GPIO4,
     led: GPIO48,
-    // GPIO45 is a strap. See UNO.md before wiring any pull-up.
+    // Motor I2C goes to the Uno through a level shifter. See docs/HARDWARE.md.
     motor_sda: GPIO21, motor_scl: GPIO38, blower: GPIO5,
     wheel_left: GPIO6, wheel_right: GPIO7
 );

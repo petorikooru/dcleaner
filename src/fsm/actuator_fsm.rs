@@ -31,7 +31,11 @@ pub fn duty_pair(speed: i8, limit: u8) -> Option<(u8, u8)> {
     if magnitude > limit || magnitude > 100 {
         return None;
     }
-    Some(if speed < 0 { (0, magnitude) } else { (magnitude, 0) })
+    Some(if speed < 0 {
+        (0, magnitude)
+    } else {
+        (magnitude, 0)
+    })
 }
 
 #[cfg(test)]
@@ -47,12 +51,18 @@ mod tests {
     }
     #[test]
     fn lifecycle() {
-        assert_eq!(transition(State::Starting, Event::Initialized), Some(State::Idle));
+        assert_eq!(
+            transition(State::Starting, Event::Initialized),
+            Some(State::Idle)
+        );
         assert_eq!(transition(State::Starting, Event::Start), None);
         assert_eq!(transition(State::Idle, Event::Start), Some(State::Active));
         assert_eq!(transition(State::Active, Event::Start), None);
         assert_eq!(transition(State::Active, Event::Stop), Some(State::Idle));
-        assert_eq!(transition(State::Active, Event::Failure), Some(State::Fault));
+        assert_eq!(
+            transition(State::Active, Event::Failure),
+            Some(State::Fault)
+        );
         assert_eq!(transition(State::Fault, Event::Start), None);
         assert_eq!(transition(State::Fault, Event::Stop), None);
     }

@@ -1,4 +1,4 @@
-//! Autonomous command admission and replay protection. Navigation remains disabled.
+//! Autonomous command admission and replay protection. START, PAUSE and RESUME stay rejected without a clock.
 
 use heapless::String;
 use serde::{Deserialize, Serialize};
@@ -94,10 +94,15 @@ impl Controller {
         let Ok((command, used)) = serde_json_core::from_slice::<WireCommand<'_>>(payload) else {
             return invalid;
         };
-        if payload[used..].iter().any(|byte| !byte.is_ascii_whitespace())
+        if payload[used..]
+            .iter()
+            .any(|byte| !byte.is_ascii_whitespace())
             || command.command_id.is_empty()
             || command.command_id.len() > ID_CAPACITY
-            || !command.command_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || !command
+                .command_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         {
             return invalid;
         }
@@ -125,11 +130,16 @@ impl Controller {
         self.ids[self.next] = id;
         self.next = (self.next + 1) % RECENT_IDS;
 
-        if matches!(command.command, Command::Start | Command::Resume | Command::OtaUpdate) {
+        if matches!(
+            command.command,
+            Command::Start | Command::Resume | Command::OtaUpdate
+        ) {
             result.reason = match (command.timestamp, now) {
                 (None, _) => Reason::TimestampRequired,
                 (_, None) => Reason::ClockUnsynchronized,
-                (Some(timestamp), Some(now)) if timestamp.abs_diff(now) > 30 => Reason::TimestampOutOfWindow,
+                (Some(timestamp), Some(now)) if timestamp.abs_diff(now) > 30 => {
+                    Reason::TimestampOutOfWindow
+                }
                 _ => Reason::HardwareNotReady,
             };
         }
@@ -154,12 +164,24 @@ mod tests {
     fn clock_and_replay_fail_closed() {
         let mut controller = Controller::new();
         let command = br#"{"command":"START","command_id":"start-1","timestamp":123}"#;
-        assert_eq!(controller.handle(command, None).reason, Reason::ClockUnsynchronized);
-        assert_eq!(controller.handle(command, Some(123)).reason, Reason::DuplicateId);
+        assert_eq!(
+            controller.handle(command, None).reason,
+            Reason::ClockUnsynchronized
+        );
+        assert_eq!(
+            controller.handle(command, Some(123)).reason,
+            Reason::DuplicateId
+        );
         let stale = br#"{"command":"RESUME","command_id":"resume-1","timestamp":90}"#;
-        assert_eq!(controller.handle(stale, Some(123)).reason, Reason::TimestampOutOfWindow);
+        assert_eq!(
+            controller.handle(stale, Some(123)).reason,
+            Reason::TimestampOutOfWindow
+        );
         let fresh = br#"{"command":"RESUME","command_id":"resume-2","timestamp":123}"#;
-        assert_eq!(controller.handle(fresh, Some(123)).reason, Reason::HardwareNotReady);
+        assert_eq!(
+            controller.handle(fresh, Some(123)).reason,
+            Reason::HardwareNotReady
+        );
     }
 
     #[test]
@@ -170,8 +192,14 @@ mod tests {
             &br#"{"command":"STOP","command_id":"a"} {}"#[..],
             &br#"{"command":"STOP","command_id":"a","task_id":"b"}"#[..],
         ] {
-            assert_eq!(controller.handle(payload, None).reason, Reason::InvalidCommand);
+            assert_eq!(
+                controller.handle(payload, None).reason,
+                Reason::InvalidCommand
+            );
         }
-        assert_eq!(controller.handle(&[b' '; 513], None).reason, Reason::InvalidCommand);
+        assert_eq!(
+            controller.handle(&[b' '; 513], None).reason,
+            Reason::InvalidCommand
+        );
     }
 }
