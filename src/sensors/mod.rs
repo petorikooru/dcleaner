@@ -255,3 +255,15 @@ pub fn remote_health() -> RemoteHealth {
         battery: BATTERY.diagnostic(cfg::BATTERY_PERIOD_MS * 3, Sensor::Battery).into(),
     }
 }
+
+/// One coherent bias-corrected sample in the right-positive steering frame.
+pub fn steering_sample() -> Option<(u64, f32, f32)> {
+    IMU.0.lock(|cell| {
+        let (at, Some((imu, Some(yaw))), true) = (*cell.borrow())? else { return None; };
+        let rate = imu.gyro_dps[2];
+        let sign = crate::config::navigation::RIGHT_YAW_SIGN;
+        if at.elapsed().as_millis() >= cfg::IMU_PERIOD_MS * 5 || !rate.is_finite()
+            || !yaw.is_finite() || sign.abs() != 1.0 { return None; }
+        Some((at.as_micros(), yaw*sign, rate*sign))
+    })
+}

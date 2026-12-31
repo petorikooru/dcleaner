@@ -20,14 +20,14 @@ pub const BATTERY_SAMPLES: u32 = 16;
 pub const BATTERY_R_TOP_OHM: u32 = 100_000;
 pub const BATTERY_R_BOTTOM_OHM: u32 = 20_000;
 pub const BATTERY_GAIN: f32 = 1.0;
-pub const BATTERY_OFFSET_V: f32 = 0.0;
+pub const BATTERY_OFFSET_V: f32 = 0.2;
 /// Maximum supported measured ADC voltage at 11 dB attenuation. 4S full
 /// (16.8 V) through 100k/20k is 2.8 V, near the top of the usable range.
 pub const BATTERY_ADC_MAX_MV: u16 = 3_000;
 
 /// Defaults until a profile is saved in the local setup portal.
-pub const USE_HCSR04: bool = false;
-pub const ENABLE_BMP280: bool = true;
+pub const USE_HCSR04: bool = true;
+pub const ENABLE_BMP280: bool = false;
 pub const ENABLE_MPU6050: bool = true;
 pub const QUIET_HINTS: bool = false;
 

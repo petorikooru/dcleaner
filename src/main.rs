@@ -8,7 +8,9 @@ mod network;
 mod ota;
 mod sensors;
 mod system;
+#[path = "navigation/mod.rs"]
 mod navigation;
+#[path = "lift/mod.rs"]
 mod lift;
 
 use embassy_executor::Spawner;

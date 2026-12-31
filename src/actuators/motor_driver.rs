@@ -28,6 +28,7 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
         return;
     };
     let mut bus = driver.with_sda(sda).with_scl(scl).into_async();
+    let mut steering = dcleaning::domain::steering::Steering::default();
     let mut seq = 0u8;
     let mut ready = false;
     let mut faulted = false;
@@ -40,13 +41,29 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
                 let ttl = l.expires.as_millis().saturating_sub(now + cfg::LINK_TIMEOUT_MS + 1)
                     .min(cfg::REMOTE_LEASE_MS);
                 if ttl > 0 && (l.left != 0 || l.right != 0) {
-                    frame[2] = l.left as u8;
-                    frame[3] = l.right as u8;
-                    frame[4] = ttl as u8;
-                    control::status(true, State::Active);
+                    let output = if l.manual_drive {
+                        use crate::config::{drive, navigation as nav, sensors};
+                        let sample = crate::sensors::steering_sample();
+                        if sensors::imu() && sample.is_none() {
+                            control::stop();
+                            None
+                        } else {
+                            let logical = (l.left * nav::LEFT_POLARITY, l.right * nav::RIGHT_POLARITY);
+                            let (left,right) = steering.step(logical, sample, drive::MAX_DUTY);
+                            frame[0] = 0xD4;
+                            Some((left * nav::LEFT_POLARITY, right * nav::RIGHT_POLARITY))
+                        }
+                    } else { Some((l.left,l.right)) };
+                    if let Some((left,right)) = output {
+                        frame[2] = left as u8;
+                        frame[3] = right as u8;
+                        frame[4] = ttl as u8;
+                        control::status(true, State::Active);
+                    }
                 }
             }
         }
+        if frame[0] != 0xD4 { steering = Default::default(); }
         frame[5] = crc(&frame[..5]);
         let sonar = crate::config::sensors::sonar();
         let mut reply = [0u8; 10];
