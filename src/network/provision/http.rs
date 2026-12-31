@@ -201,6 +201,8 @@ async fn request(
     }
     let cancel = path == "/api/cancel";
     let is_bench = path == "/api/bench";
+    // `path` borrows the request buffer, which the body read below mutates.
+    let is_sensors = path == "/api/sensors";
     let len = content.or(if cancel { Some(0) } else { None }).filter(|n| *n <= MAX_BODY && end+*n <= MAX_REQUEST).ok_or(())?;
     while used < end+len {
         let n = socket.read(&mut bytes[used..end+len]).await.map_err(|_| ())?;
@@ -215,7 +217,7 @@ async fn request(
         return Ok(false);
     }
     let mut next = record.clone();
-    if path == "/api/sensors" {
+    if is_sensors {
         let Some(bits) = core::str::from_utf8(&bytes[end..end+len]).ok()
             .and_then(|s| s.strip_prefix("bits="))
             .and_then(|s| s.parse::<u8>().ok()).filter(|b| *b < 16) else {
@@ -241,7 +243,7 @@ async fn request(
         };
         next.pending = Some(candidate);
     }
-    if path != "/api/sensors" { next.setup = false; }
+    if !is_sensors { next.setup = false; }
     if !super::save(next).await {
         respond(socket,"503 Service Unavailable","text/plain","Storage unavailable").await?;
         return Ok(false);

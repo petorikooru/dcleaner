@@ -15,8 +15,9 @@ fn crc(bytes: &[u8]) -> u8 {
     value
 }
 
-/// Require a confirmed STOP at boot. Any later link failure revokes the
-/// shared lease and requires a reset. Fault cannot count as confirmed idle.
+/// Require a confirmed STOP at boot. Any link failure revokes the shared lease
+/// and only STOP frames are sent until RECOVERY_REPLIES good echoes in a row.
+/// A revoked lease is never resumed. Fault cannot count as confirmed idle.
 #[embassy_executor::task]
 pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
     let config = Config::default().with_frequency(Rate::from_hz(cfg::MOTOR_BUS_HZ))
@@ -29,6 +30,8 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
     let mut bus = driver.with_sda(sda).with_scl(scl).into_async();
     let mut seq = 0u8;
     let mut ready = false;
+    let mut faulted = false;
+    let mut good = 0u8;
     loop {
         let mut frame = [0xD3, seq, 0, 0, 0, 0];
         if ready {
@@ -48,28 +51,47 @@ pub async fn run(port: I2C1<'static>, sda: MotorSda, scl: MotorScl) {
         let sonar = crate::config::sensors::sonar();
         let mut reply = [0u8; 10];
         let length = if sonar { 10 } else { 6 };
-        let result = with_timeout(Duration::from_millis(cfg::LINK_TIMEOUT_MS),
+        let result = with_timeout(Duration::from_millis(cfg::LINK_TRANSFER_TIMEOUT_MS),
             bus.write_read_async(cfg::UNO_ADDRESS, &frame, &mut reply[..length])).await;
-        if !matches!(result, Ok(Ok(()))) || reply[..6] != frame || (sonar && crc(&reply[..9]) != reply[9]) {
-            control::status(true, State::Fault);
-            esp_println::println!("Motor link fault: check Uno and reset ESP");
-            // No further motion refreshes. Try an immediate STOP too.
-            let mut stop = [0xD3, seq.wrapping_add(1), 0, 0, 0, 0];
-            stop[5] = crc(&stop[..5]);
-            if !matches!(with_timeout(Duration::from_millis(cfg::LINK_TIMEOUT_MS),
-                bus.write_async(cfg::UNO_ADDRESS, &stop)).await, Ok(Ok(()))) {
-                esp_println::println!("STOP delivery failed; relying on Uno timeout");
+        let failed = !matches!(result, Ok(Ok(())))
+            || reply[..6] != frame
+            || (sonar && crc(&reply[..9]) != reply[9]);
+        if failed {
+            // Report only the first failure so a dead link does not flood serial.
+            if !faulted {
+                match result {
+                    Err(_) => esp_println::println!("Motor link fault: transfer timed out"),
+                    Ok(Err(error)) => esp_println::println!("Motor link fault: I2C {:?}", error),
+                    Ok(Ok(())) => esp_println::println!(
+                        "Motor link fault: bad reply, sent {:02x?} got {:02x?}",
+                        frame, &reply[..length]),
+                }
             }
-            return;
+            faulted = true;
+            good = 0;
+            ready = false; // only zero frames from here on
+            control::status(true, State::Fault); // also revokes the lease
+            seq = seq.wrapping_add(1);
+            Timer::after_millis(cfg::RECOVERY_DELAY_MS).await;
+            continue;
         }
         if sonar {
             let mm = u16::from_le_bytes([reply[6], reply[7]]);
             crate::sensors::sonar_sample(if reply[8] <= 150 { mm } else { 0 });
         }
-        if frame[4] == 0 {
-            control::status(true, State::Idle);
+        if faulted {
+            good += 1;
+            if good >= cfg::RECOVERY_REPLIES {
+                faulted = false;
+                esp_println::println!("Motor link recovered");
+            }
         }
-        ready = true;
+        if !faulted {
+            if frame[4] == 0 {
+                control::status(true, State::Idle);
+            }
+            ready = true;
+        }
         seq = seq.wrapping_add(1);
         Timer::after_millis(cfg::POLL_MS).await;
     }
