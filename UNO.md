@@ -33,8 +33,9 @@ D3 hex, sequence, signed left and right percentages, lifetime in ms, CRC-8
 STOP uses zero duties and lifetime and resynchronizes sequence. Only identical
 active duty pairs can renew. Loss of refresh expires after at most 75 ms
 nominally. Uno watchdog nominally resets after 250 ms of a stalled loop.
-ESP latches a link failure and blocks idle confirmation until reset.
-After a fault isolate motor power, fix wiring, restart Uno then ESP.
+On a link failure the ESP revokes the lease, sends only STOP and blocks idle
+confirmation. After 5 good replies it clears the fault; motion needs a new
+command. If it never recovers, isolate motor power and check the wiring.
 Verify with motor power disconnected: initial zero PWM, accepted commands,
 STOP, link removal, reset and expired leases. Then test wheels lifted with
 a cutoff. Timing, motor current and actual stopping require bench validation.
@@ -52,7 +53,7 @@ HC mode reads ten bytes in one transaction at 0x2A. Bytes 0–5 echo
 the entire accepted frame, 6–7 hold unsigned millimetres little endian,
 8 contains age in ms (255 invalid), 9 is CRC-8 over bytes 0–8 using
 the same polynomial. Invalid range, no echo and age above 150 ms clear
-the reading. CRC failure or bad echo of a command latches motor fault.
+the reading. CRC failure or bad echo of a command raises a motor fault.
 An old Uno cannot supply HC mode. Test unplugged motors first, including
 bad CRC, disconnected echo, a known flat target and the emergency cutoff.
 
